@@ -818,8 +818,87 @@
       "/home/brian/CodeProjects/coffee-roasting/beans/burundi-monge-murambi-hill/alarms/profile-v2-bt-batch3.alrm"
     ]
   },
-  "roasts": [],
-  "status": "exported",
+  "roasts": [
+    {
+      "roast_id": "31_Burundi Monge Murambi Hill_2026-11-26",
+      "batch_nr": 31,
+      "roast_date": "2026-11-26",
+      "dev_s": 168.0,
+      "fc_time": 692.0,
+      "fc_bt": 352.4,
+      "drop_bt": 368.6,
+      "execution": "ran batch 1 (control); 6/6 moves executed; max 36s off schedule; dev 168s vs 165s designed; FC 11:32 vs 11:31 predicted",
+      "variant": {
+        "batch": 1,
+        "label": "control"
+      },
+      "cupping_intake": {
+        "brew": "switch",
+        "rest_days": 10,
+        "balance": 1,
+        "astringency": 2,
+        "sweetness": 0,
+        "body": -1,
+        "preference": "worse",
+        "drink_again": "no",
+        "notes": "I'm comparing this batch to #28, which has been the best batch so far"
+      },
+      "cupping_notes": "Brewed as Hario Switch 10 days after roast. Balance: a little roasty or bitter. Astringency: noticeable. Sweetness: none. Body: thin, watery. Versus previous batch: worse. Drink again: no. Notes: I'm comparing this batch to #28, which has been the best batch so far"
+    },
+    {
+      "roast_id": "32_Burundi Monge Murambi Hill_2026-11-26",
+      "batch_nr": 32,
+      "roast_date": "2026-11-26",
+      "dev_s": 172.0,
+      "fc_time": 658.0,
+      "fc_bt": 355.4,
+      "drop_bt": 372.8,
+      "execution": "ran batch 2 (more late heat); 6/6 moves executed; max 16s off schedule; dev 172s vs 165s designed; FC 10:58 vs 11:31 predicted",
+      "variant": {
+        "batch": 2,
+        "label": "more late heat"
+      },
+      "cupping_intake": {
+        "brew": "switch",
+        "rest_days": 10,
+        "balance": 0,
+        "astringency": 0,
+        "sweetness": 0,
+        "body": 0,
+        "preference": "better",
+        "drink_again": "meh",
+        "notes": "I'm comparing this one to roast 31, keeping in mind roast 28. It's better than roast 31 but not as good as roast 28."
+      },
+      "cupping_notes": "Brewed as Hario Switch 10 days after roast. Balance: balanced, neither stands out. Astringency: clean, none. Sweetness: none. Body: medium. Versus previous batch: better. Drink again: it's fine. Notes: I'm comparing this one to roast 31, keeping in mind roast 28. It's better than roast 31 but not as good as roast 28."
+    },
+    {
+      "roast_id": "33_Burundi Monge Murambi Hill_2026-11-26",
+      "batch_nr": 33,
+      "roast_date": "2026-11-26",
+      "dev_s": 166.0,
+      "fc_time": 718.0,
+      "fc_bt": 357.2,
+      "drop_bt": 366.8,
+      "execution": "ran batch 3 (less heat into the crack); 7/7 moves executed; max 34s off schedule; dev 166s vs 165s designed; FC 11:58 vs 11:31 predicted",
+      "variant": {
+        "batch": 3,
+        "label": "less heat into the crack"
+      },
+      "cupping_intake": {
+        "brew": "switch",
+        "rest_days": 20,
+        "balance": 0,
+        "astringency": 2,
+        "sweetness": 0,
+        "body": 0,
+        "preference": "same",
+        "drink_again": "no",
+        "notes": "It's worse than #28, which was the best roast of this bean so far"
+      },
+      "cupping_notes": "Brewed as Hario Switch 20 days after roast. Balance: balanced, neither stands out. Astringency: noticeable. Sweetness: none. Body: medium. Versus previous batch: about the same. Drink again: no. Notes: It's worse than #28, which was the best roast of this bean so far"
+    }
+  ],
+  "status": "cupped",
   "rationale": "Development is settled at 2:45 after first crack, the #28 roast. The next question is the heat before first crack: v1's schedule cuts to 60% at 321F, leaving about 3 1/2 minutes at the lowest heat on a slow, cold day.",
   "roast_level_target": "City+",
   "notes": [

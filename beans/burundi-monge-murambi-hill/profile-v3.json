@@ -1,0 +1,495 @@
+{
+  "slug": "burundi-monge-murambi-hill",
+  "bean": "Burundi Monge Murambi Hill",
+  "version": 3,
+  "created_at": "2026-12-19T11:15:24",
+  "designer": {
+    "model": null,
+    "status": "deterministic",
+    "repair_rounds": 0
+  },
+  "based_on": {
+    "kind": "drop_bt",
+    "version": 2
+  },
+  "schedule": {
+    "schedule_version": 1,
+    "charge": {
+      "bt": 300,
+      "heater": 100,
+      "fan": 0,
+      "why": "The usual warm-up and charge on this machine: heater 100%, fan 0%, as for every Rwanda roast.",
+      "warmup": {
+        "preheat_bt": 370,
+        "cool_heater": 0,
+        "cool_fan": 100,
+        "charge_bt": 300
+      }
+    },
+    "moves": [
+      {
+        "id": "f10",
+        "trigger": {
+          "after": "CHARGE",
+          "seconds": 15
+        },
+        "action": "fan",
+        "value": 10,
+        "why": "Gentle airflow early, to clear chaff while the beans fall to the turning point.",
+        "expect": {
+          "bt": 237
+        }
+      },
+      {
+        "id": "f20",
+        "trigger": {
+          "after": "CHARGE",
+          "seconds": 90
+        },
+        "action": "fan",
+        "value": 20,
+        "why": "More airflow just after the turning point, for convection without stalling the climb.",
+        "expect": {
+          "bt": 162
+        }
+      },
+      {
+        "id": "h90",
+        "trigger": {
+          "bt": 262
+        },
+        "action": "heater",
+        "value": 90,
+        "why": "First easing of heat as browning begins. It fires on bean temperature, so it lands right even if this bean runs earlier or later than the Rwanda did.",
+        "expect": {
+          "after": "CHARGE",
+          "seconds": 296
+        }
+      },
+      {
+        "id": "h80",
+        "trigger": {
+          "bt": 281
+        },
+        "action": "heater",
+        "value": 80,
+        "why": "Keeps the climb steady through browning.",
+        "expect": {
+          "after": "CHARGE",
+          "seconds": 346
+        }
+      },
+      {
+        "id": "h70",
+        "trigger": {
+          "bt": 303
+        },
+        "action": "heater",
+        "value": 70,
+        "why": "Eases the rate of rise as drying ends, so browning lasts longer.",
+        "expect": {
+          "after": "CHARGE",
+          "seconds": 438
+        }
+      },
+      {
+        "id": "h60",
+        "trigger": {
+          "bt": 321
+        },
+        "action": "heater",
+        "value": 60,
+        "why": "Last cut, so the rate of rise settles into first crack; 60% still carries enough heat through the crack.",
+        "expect": {
+          "after": "CHARGE",
+          "seconds": 511
+        }
+      }
+    ],
+    "post_fc": [],
+    "drop": {
+      "after": "FCs",
+      "seconds": 196,
+      "bt": 375,
+      "backstop_s": 930
+    },
+    "guards": {
+      "bt_ceiling": 398,
+      "fc_min_bt": 350,
+      "fc_popup_bt": 356
+    },
+    "predicted": {
+      "fc_time_s": 691,
+      "fc_bt": 358,
+      "drop_bt": 375,
+      "confidence": "measured"
+    },
+    "changes_from_baseline": [
+      {
+        "what": "dev seconds",
+        "kind": "dev",
+        "from": 152,
+        "to": 165
+      }
+    ]
+  },
+  "predicted": {
+    "fc_time_s": 691,
+    "fc_bt": 358,
+    "drop_bt": 375,
+    "confidence": "measured"
+  },
+  "flavor_hypothesis": "",
+  "contrast_lever": null,
+  "changes_from_baseline": [
+    {
+      "what": "drop",
+      "from": "DROP at FC + 2:45",
+      "to": "DROP at BT 375F (about FC + 3:16) or CHARGE + 15:30, whichever first",
+      "why": "The drop no longer depends on the first-crack mark."
+    }
+  ],
+  "validator": {
+    "errors": [],
+    "warnings": [
+      "Heater 90% at 262F: a single 10% heater step barely shows in the rate of rise for about 2 minutes",
+      "Heater 80% at 281F: a single 10% heater step barely shows in the rate of rise for about 2 minutes",
+      "Heater 80% at 281F: comes 50 s after the previous heater cut; closer than 60 s apart, two cuts act like one gradual cut",
+      "Heater 70% at 303F: a single 10% heater step barely shows in the rate of rise for about 2 minutes",
+      "Heater 60% at 321F: a single 10% heater step barely shows in the rate of rise for about 2 minutes",
+      "a drop at 375F is expected about 3:16 after first crack, outside the usual 1:00-3:00"
+    ],
+    "clamped": []
+  },
+  "envelope_snapshot": {
+    "bean": "Burundi Monge Murambi Hill",
+    "count": 6,
+    "source_roasts": [
+      "28_Burundi Monge Murambi Hill_2026-11-14",
+      "29_Burundi Monge Murambi Hill_2026-11-14",
+      "30_Burundi Monge Murambi Hill_2026-11-14",
+      "31_Burundi Monge Murambi Hill_2026-11-26",
+      "32_Burundi Monge Murambi Hill_2026-11-26",
+      "33_Burundi Monge Murambi Hill_2026-11-26"
+    ],
+    "staircase": {
+      "start": {
+        "heater": 100.0,
+        "fan": null
+      },
+      "moves": [
+        {
+          "control": "fan",
+          "value": 10,
+          "median_time": 16.0,
+          "median_bt": 233.60000000000002,
+          "n": 6
+        },
+        {
+          "control": "fan",
+          "value": 20,
+          "median_time": 90.0,
+          "median_bt": 159.8,
+          "n": 6
+        },
+        {
+          "control": "heater",
+          "value": 90,
+          "median_time": 313.0,
+          "median_bt": 262.4,
+          "n": 6
+        },
+        {
+          "control": "heater",
+          "value": 80,
+          "median_time": 367.0,
+          "median_bt": 282.2,
+          "n": 6
+        },
+        {
+          "control": "heater",
+          "value": 70,
+          "median_time": 435.0,
+          "median_bt": 303.8,
+          "n": 6
+        },
+        {
+          "control": "heater",
+          "value": 60,
+          "median_time": 515.0,
+          "median_bt": 321.8,
+          "n": 6
+        },
+        {
+          "control": "heater",
+          "value": 50,
+          "median_time": 644.0,
+          "median_bt": 345.2,
+          "n": 1
+        }
+      ]
+    },
+    "median_curve": [
+      {
+        "time": 0,
+        "bt": 300.5
+      },
+      {
+        "time": 60,
+        "bt": 150.6
+      },
+      {
+        "time": 120,
+        "bt": 177.9
+      },
+      {
+        "time": 180,
+        "bt": 208.8
+      },
+      {
+        "time": 240,
+        "bt": 237.2
+      },
+      {
+        "time": 300,
+        "bt": 260.1
+      },
+      {
+        "time": 360,
+        "bt": 280.4
+      },
+      {
+        "time": 420,
+        "bt": 297.9
+      },
+      {
+        "time": 480,
+        "bt": 314.1
+      },
+      {
+        "time": 540,
+        "bt": 326.1
+      },
+      {
+        "time": 600,
+        "bt": 340.1
+      },
+      {
+        "time": 660,
+        "bt": 351.1
+      },
+      {
+        "time": 720,
+        "bt": 359.6
+      },
+      {
+        "time": 780,
+        "bt": 363.4
+      },
+      {
+        "time": 840,
+        "bt": 370.6
+      }
+    ],
+    "charge_bt": 301.1,
+    "tp_bt": 149.9,
+    "tp_time": 63.0,
+    "dry_time": 424.0,
+    "fc_stats": {
+      "count": 6,
+      "fc_time_mean": 690.0,
+      "fc_time_sd": 17.701224063135673,
+      "fc_time_min": 658.0,
+      "fc_time_max": 718.0,
+      "fc_bt_mean": 356.5,
+      "post_fc_rise": 5.663750683798324,
+      "post_fc_rise_measured": true
+    },
+    "fc_time": 690.0,
+    "fc_bt": 356.5,
+    "ror_at_fc": 9.9,
+    "heat_soak_shift": -4.5,
+    "ambient": [
+      {
+        "date": "2026-11-14",
+        "batch": 28,
+        "ambient_temp": 59.0,
+        "fc_time": 694.0
+      },
+      {
+        "date": "2026-11-14",
+        "batch": 29,
+        "ambient_temp": 59.0,
+        "fc_time": 694.0
+      },
+      {
+        "date": "2026-11-14",
+        "batch": 30,
+        "ambient_temp": 59.0,
+        "fc_time": 684.0
+      },
+      {
+        "date": "2026-11-26",
+        "batch": 31,
+        "ambient_temp": 39.0,
+        "fc_time": 692.0
+      },
+      {
+        "date": "2026-11-26",
+        "batch": 32,
+        "ambient_temp": 39.0,
+        "fc_time": 658.0
+      },
+      {
+        "date": "2026-11-26",
+        "batch": 33,
+        "ambient_temp": 39.0,
+        "fc_time": 718.0
+      }
+    ],
+    "dev_history": [
+      {
+        "batch": 28,
+        "date": "2026-11-14",
+        "dev_s": 168.0,
+        "dev_s_corrected": 168.0,
+        "dev_source": "mark",
+        "mark_suspect": false,
+        "fc_bt": 357.8,
+        "drop_bt": 375.8,
+        "fc_time": 694.0,
+        "ambient_temp": 59.0,
+        "balance": 0,
+        "astringency": 0,
+        "sweetness": 0,
+        "body": 0,
+        "preference": "na",
+        "drink_again": "meh",
+        "notes": "Brewed as Hario Switch 7 days after roast. Balance: balanced, neither stands out",
+        "cupped": true
+      },
+      {
+        "batch": 29,
+        "date": "2026-11-14",
+        "dev_s": 126.0,
+        "dev_s_corrected": 126.0,
+        "dev_source": "mark",
+        "mark_suspect": false,
+        "fc_bt": 357.2,
+        "drop_bt": 368.6,
+        "fc_time": 694.0,
+        "ambient_temp": 59.0,
+        "balance": 0,
+        "astringency": 0,
+        "sweetness": 0,
+        "body": 0,
+        "preference": "worse",
+        "drink_again": "meh",
+        "notes": "Brewed as Hario Switch 7 days after roast. Balance: balanced, neither stands out",
+        "cupped": true
+      },
+      {
+        "batch": 30,
+        "date": "2026-11-14",
+        "dev_s": 180.0,
+        "dev_s_corrected": 180.0,
+        "dev_source": "mark",
+        "mark_suspect": false,
+        "fc_bt": 359.0,
+        "drop_bt": 379.4,
+        "fc_time": 684.0,
+        "ambient_temp": 59.0,
+        "balance": 1,
+        "astringency": 0,
+        "sweetness": 0,
+        "body": 0,
+        "preference": "same",
+        "drink_again": "meh",
+        "notes": "Brewed as Hario Switch 7 days after roast. Balance: a little roasty or bitter. A",
+        "cupped": true
+      },
+      {
+        "batch": 31,
+        "date": "2026-11-26",
+        "dev_s": 168.0,
+        "dev_s_corrected": -362.0,
+        "dev_source": "ear",
+        "mark_suspect": true,
+        "fc_bt": 352.4,
+        "drop_bt": 368.6,
+        "fc_time": 692.0,
+        "ambient_temp": 39.0,
+        "balance": 1,
+        "astringency": 2,
+        "sweetness": 0,
+        "body": -1,
+        "preference": "worse",
+        "drink_again": "no",
+        "notes": "Brewed as Hario Switch 10 days after roast. Balance: a little roasty or bitter. ",
+        "cupped": true
+      },
+      {
+        "batch": 32,
+        "date": "2026-11-26",
+        "dev_s": 172.0,
+        "dev_s_corrected": -148.0,
+        "dev_source": "ear",
+        "mark_suspect": true,
+        "fc_bt": 355.4,
+        "drop_bt": 372.8,
+        "fc_time": 658.0,
+        "ambient_temp": 39.0,
+        "balance": 0,
+        "astringency": 0,
+        "sweetness": 0,
+        "body": 0,
+        "preference": "better",
+        "drink_again": "meh",
+        "notes": "Brewed as Hario Switch 10 days after roast. Balance: balanced, neither stands ou",
+        "cupped": true
+      },
+      {
+        "batch": 33,
+        "date": "2026-11-26",
+        "dev_s": 166.0,
+        "dev_s_corrected": 166.0,
+        "dev_source": "mark",
+        "mark_suspect": false,
+        "fc_bt": 357.2,
+        "drop_bt": 366.8,
+        "fc_time": 718.0,
+        "ambient_temp": 39.0,
+        "balance": 0,
+        "astringency": 2,
+        "sweetness": 0,
+        "body": 0,
+        "preference": "same",
+        "drink_again": "no",
+        "notes": "Brewed as Hario Switch 20 days after roast. Balance: balanced, neither stands ou",
+        "cupped": true
+      }
+    ],
+    "ear_latency_s": 16.9,
+    "ear_latency_n": 8,
+    "borrowed_from": null
+  },
+  "watch_for": [
+    "BT should reach 375F about 3:16 after first crack.",
+    "If the drop comes at 15:30 on the clock instead, the roast ran slow and ended short of the temperature: note the weather, and treat that batch as under-developed.",
+    "Weigh each batch out; weight loss is the second check on where the roast ended."
+  ],
+  "exported": {
+    "at": "2026-12-19T11:17:23",
+    "first_at": "2026-12-19T11:17:23",
+    "mode": "bt",
+    "ear_latency_s": 0.0,
+    "manual_drop": true,
+    "files": [
+      "/home/brian/CodeProjects/coffee-roasting/beans/burundi-monge-murambi-hill/alarms/profile-v3-bt.alrm"
+    ]
+  },
+  "roasts": [],
+  "status": "exported",
+  "rationale": "The same heat schedule as v2, with the drop on bean temperature: DROP at BT 375F (about FC + 3:16) or CHARGE + 15:30, whichever first.",
+  "roast_level_target": "City+"
+}
