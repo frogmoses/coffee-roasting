@@ -137,3 +137,40 @@ def test_variant_bracket_cards_and_sheet_load_one_set_per_batch():
     # a single-set sheet never mentions per-batch loading
     plain = ss.render_sheet(_profile(), None, env, rows[1], alarm_file="p.alrm")
     assert "next batch's alarm set" not in plain and "Alarm sets <b>one per batch" not in plain
+
+
+# --- Drop on bean temperature ---
+
+def _bt_profile(exported, lever=None):
+    prof = _profile(exported)
+    env = _envelope()
+    prof["schedule"] = rs.validate_schedule(rs.with_bt_drop(prof["schedule"], 378, env), env)["schedule"]
+    prof["contrast_lever"] = lever
+    return prof
+
+
+def test_bt_drop_sheet_tells_the_operator_to_watch_bt_not_a_stopwatch():
+    prof = _bt_profile({"at": "2026-12-19T10:00:00", "mode": "paired", "ear_latency_s": 0,
+                        "manual_drop": True, "files": ["x/profile-v2.alrm"]})
+    cards = ss.batches_from_profile(prof, _envelope())
+    assert len(cards) == 1 and cards[0]["drop_at_bt"] == 378.0 and cards[0]["backstop_s"] == 840
+    rows = ae.schedule_to_alarms(prof["schedule"], _envelope(), manual_drop=True)["rows"]
+    html = ss.render_sheet(prof, None, _envelope(), rows, cards, alarm_file="profile-v2.alrm")
+    assert "Drop at <b>378F bean temperature</b>" in html and "14:00 on the clock" in html
+    assert "Press DROP when BT reads 378F." in html
+    assert "nothing is timed from it" in html and "Weigh every batch out" in html
+    assert "stopwatch at" not in html and "Mark it, then the timer runs" not in html
+    assert "Every batch drops at the same bean temperature" in html
+    # alarm-driven drop: the row does it, and the ear is not needed for it
+    auto = _bt_profile({"at": "2026-12-19T10:00:00", "mode": "paired", "ear_latency_s": 18,
+                        "manual_drop": False, "files": []})
+    html = ss.render_sheet(auto, None, _envelope(), None, ss.batches_from_profile(auto, _envelope()))
+    assert "The DROP alarm fires when BT reaches 378F" in html
+    assert "keep your hands off the FCs button" not in html
+
+
+def test_bt_drop_ignores_a_development_bracket():
+    # development seconds are an outcome of a BT drop, so they cannot be bracketed
+    prof = _bt_profile(None, lever={"key": "dev_seconds", "values": [110, 140, 170], "why": "x"})
+    cards = ss.batches_from_profile(prof, _envelope())
+    assert [c["label"] for c in cards] == ["planned"] and cards[0]["drop_at_bt"] == 378.0

@@ -148,7 +148,8 @@ def mark_exported(profile, mode, ear_latency_s, manual_drop, files):
 def schedule_variants(profile):
     """The per-batch schedules of a `schedule_variants` contrast set, or [].
 
-    A development bracket varies only the drop timer, so one alarm set serves
+    A development bracket varies only the drop timer (it does not apply to a
+    profile that drops on bean temperature), so one alarm set serves
     every batch. A bracket on the heater moves themselves (a cut at a
     different BT, an extra cut) needs a different alarm set per batch; the
     lever then carries `variants`: [{batch, label, change, note, schedule}],

@@ -19,6 +19,8 @@ to a sentence (`intake_to_text`) that is written into `cupping_notes`, so the
 existing LLM flavor loop consumes it without any schema changes.
 """
 
+from datetime import date
+
 # Each question: key, the prompt shown to the roaster, and the allowed
 # answers as (value, label) pairs. Values are small ints or short strings so
 # they are easy to type and unambiguous in the prompt.
@@ -108,6 +110,38 @@ QUESTIONS = [
 # Fixed order for rendering and for the LLM legend
 _LABELS = {q["key"]: dict(q["choices"]) for q in QUESTIONS if q["choices"]}
 
+# The roaster brews every cup on a Hario Switch, so that is the answer Enter
+# accepts for "How did you brew it?" (and what a JSON intake gets when it
+# leaves brew out). Another method is still one keystroke away.
+DEFAULT_BREW = "switch"
+
+
+def days_since_roast(roast_date, today=None):
+    """Whole days from the roast's ISO date to today, or None.
+
+    The roast log already carries the date, so the intake offers this as
+    the "Days since roast?" answer instead of asking for it cold. It is
+    only a default: the tasting may have happened on an earlier day than
+    the intake is typed in, so the roaster can still overtype it.
+
+    Args:
+        roast_date: the roast's `roast_date` ("YYYY-MM-DD"; a longer ISO
+            string is cut to its date part).
+        today: a datetime.date (injected for tests); defaults to today.
+
+    Returns:
+        Non-negative int, or None when the date is missing, unparseable,
+        or in the future.
+    """
+    if not roast_date:
+        return None
+    try:
+        roasted = date.fromisoformat(str(roast_date)[:10])
+    except ValueError:
+        return None
+    days = ((today or date.today()) - roasted).days
+    return days if days >= 0 else None
+
 
 def _coerce(key, raw):
     """Turn a typed/JSON answer into the stored value, or raise ValueError.
@@ -171,36 +205,56 @@ def normalize_intake(answers):
     return out
 
 
-def run_intake(ask=input, say=print):
+def run_intake(ask=input, say=print, defaults=None):
     """Interactive intake: prompt each question on the terminal.
 
-    Blank answers skip a question. Re-prompts on an invalid answer.
+    Blank answers skip a question, unless the question has a default (shown
+    in [brackets] after the prompt), in which case blank accepts it.
+    Re-prompts on an invalid answer. Defaults alone are not an intake: if
+    nothing at all was typed, nothing is returned.
 
     Args:
         ask: input-like callable (injected for tests).
         say: print-like callable.
+        defaults: optional {question key: value} the caller already knows
+            (e.g. rest_days computed from the roast date, brew =
+            DEFAULT_BREW). A menu question's default is the choice value.
 
     Returns:
         Normalized intake dict (see normalize_intake).
     """
-    say("Cupping intake — answer with the number, or press Enter to skip.")
+    defaults = {k: v for k, v in (defaults or {}).items() if v is not None}
+    hint = " A value in [brackets] is what Enter accepts." if defaults else ""
+    say("Cupping intake — answer with the number, or press Enter to skip." + hint)
     answers = {}
+    typed = False  # did the roaster answer anything themselves?
     for q in QUESTIONS:
+        key = q["key"]
         say("")
-        say(q["prompt"])
+        if key in defaults:
+            # Show a menu default by its label ("Hario Switch"), not its value
+            shown = dict(q["choices"]).get(defaults[key], defaults[key]) if q["choices"] else defaults[key]
+            say(f"{q['prompt']} [{shown}]")
+        else:
+            say(q["prompt"])
         if q["choices"]:
             for i, (_, label) in enumerate(q["choices"], 1):
                 say(f"  {i}. {label}")
         while True:
             raw = ask("> ")
             try:
-                value = _coerce(q["key"], raw)
+                value = _coerce(key, raw)
                 break
             except ValueError as e:
                 say(f"  {e}")
         if value is not None:
-            answers[q["key"]] = value
-    return normalize_intake(answers) if answers else {}
+            typed = True
+        elif key in defaults:
+            # Blank on a question we can answer ourselves: take the default
+            value = defaults[key]
+        if value is not None:
+            answers[key] = value
+    return normalize_intake(answers) if typed else {}
 
 
 def intake_to_text(intake):

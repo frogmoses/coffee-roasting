@@ -101,7 +101,10 @@ run_roast-analyzer analyze.py cupping 21 --intake
 ```
 
 It asks how you brewed it, sour-or-roasty, astringency, sweetness, body, and
-whether it was better or worse than the last batch. The recommendations are
+whether it was better or worse than the last batch. Days since roast is
+worked out from the roast date and shown in brackets: press Enter to accept
+it, or type the real number if you tasted the cup on an earlier day. The
+brew method defaults to the Hario Switch the same way. The recommendations are
 regenerated on the spot from how the coffee tasted, and the verdict is
 recorded on the profile version the roast ran on. Free text works too with
 `--notes "..."`. Cup every batch of the session before revising: the
@@ -187,6 +190,17 @@ never both. Either way, BT past 370F with no FCs mark means first crack
 has been missed: mark it yourself, because without a mark the timed DROP row never fires and
 the next automatic drop is the 398F ceiling.
 
+**Dropping on bean temperature.** A drop timed from first crack is only as
+good as the first-crack mark, and the mark has been as much as 70 seconds
+off. `profile <bean> --drop-bt 375` makes the drop fire when the bean
+temperature reaches 375F, with a clock backstop (`--drop-backstop 15:30`,
+or a default worked out from the bean's history) for a roast that stalls
+short of it. Nothing is timed from the mark any more: you still mark first
+crack, for the record. Exported normally, one alarm row drops the beans;
+with `--manual-drop` you press DROP when BT reads the number. The ear is
+not needed for the drop either way. Weigh every batch out, since weight
+loss is the second check on where the roast ended.
+
 A contrast session exports BT-only rows on its own (`--mode bt`), so all
 three batches get the same cuts at the same bean temperature whatever the
 drum's heat-soak does to the clock; the paired rows with clock fallbacks
@@ -231,6 +245,7 @@ one they use the latest roast.
 | `profile <bean> --design` | The designer writes the next profile version from the dossier and the machine envelope |
 | `profile <bean> --revise` | The next version from the cupping verdicts (at most 3 bounded changes) |
 | `profile <bean> --from-roast <id> [--dev N]` | A version from a logged roast's moves, no model |
+| `profile <bean> --drop-bt F [--drop-backstop M:SS]` | Drop when the bean temperature reaches F instead of on a timer from first crack. Alone: the next version is the latest schedule with only the drop changed (no model). Also combines with `--design`, `--revise`, `--from-roast` |
 | `profile <bean> [--version N]` | Show a version; `--set-reference N --roast <id>` marks the one that tasted right |
 | `export-alarms <bean> [--manual-drop] [--mode paired\|bt\|time] [--ear-latency S] [--no-warmup] [--install-local]` | Artisan `.alrm` + session sheet from the profile |
 | `sheet <bean> [--version N]` | Regenerate the session sheet |

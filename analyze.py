@@ -38,7 +38,7 @@ from roast_analysis import (
     select_prior_roasts,
     select_later_roasts,
 )
-from cupping_intake import run_intake, normalize_intake, intake_to_text
+from cupping_intake import run_intake, normalize_intake, intake_to_text, days_since_roast, DEFAULT_BREW
 from roast_plan import build_contrast_plan, parse_dev_times, DEFAULT_DEV_TIMES
 from roast_display import (
     format_time,
@@ -70,7 +70,7 @@ from bean_dossier import (
 from profile_designer import design_profile, revise_profile
 from session_sheet import render_sheet, write_sheet, batches_from_profile
 from roast_profile import sheet_path, attach_verdict
-from roast_schedule import schedule_from_envelope
+from roast_schedule import schedule_from_envelope, with_bt_drop, drop_kind, drop_text, fmt_mmss
 from llm_client import MODEL as LLM_MODEL
 
 # Paths
@@ -370,10 +370,19 @@ def cmd_cupping(args):
     notes = getattr(args, "notes", None)
     intake = None
     intake_json = getattr(args, "intake_json", None)
+    # The roast date is on record, so days-since-roast is computed rather
+    # than asked for: the guided intake shows it as the default answer and
+    # a JSON intake that omits it gets it filled in. None when the date is
+    # missing or in the future. Brew method defaults the same way, to the
+    # one brewer in use (DEFAULT_BREW).
+    rest_default = days_since_roast(entry.get("roast_date"))
     if intake_json:
         intake = normalize_intake(json.loads(intake_json))
+        intake.setdefault("brew", DEFAULT_BREW)
+        if rest_default is not None:
+            intake.setdefault("rest_days", rest_default)
     elif getattr(args, "intake", False):
-        intake = run_intake()
+        intake = run_intake(defaults={"brew": DEFAULT_BREW, "rest_days": rest_default})
         if not intake:
             print("No answers given — nothing saved.")
             return
@@ -554,9 +563,25 @@ def cmd_profile(args):
     and clock-triggered fan moves, the drop is the roast's own development
     time (or `--dev`). With no flags the latest (or `--version N`) profile is
     shown. `--set-reference N --roast ID` marks the version that tasted right.
+
+    `--drop-bt F` makes the drop fire at that bean temperature instead of on
+    a timer from the FCs mark (`--drop-backstop M:SS` sets its clock
+    backstop from CHARGE; the default is worked out from the bean's
+    first-crack history). It combines with `--from-roast`, `--design` and
+    `--revise`; alone it writes a new version that is the latest (or
+    `--version N`) schedule with only the drop changed, no LLM.
     """
     history = load_history()
     title, slug = _bean_for(history, args.bean)
+    drop_bt = getattr(args, "drop_bt", None)
+    try:
+        drop_backstop = _parse_clock(getattr(args, "drop_backstop", None))
+    except ValueError as e:
+        print(f"--drop-backstop: {e}")
+        return
+    if drop_backstop is not None and drop_bt is None:
+        print("--drop-backstop only applies with --drop-bt.")
+        return
 
     if getattr(args, "set_reference", None):
         roast_id = resolve_roast_id(history, getattr(args, "roast", None))
@@ -584,6 +609,8 @@ def cmd_profile(args):
         dev = getattr(args, "dev", None) or int(round(metrics.get("dev_phase_time") or 150))
         sched = schedule_from_timeline(build_control_timeline(data), metrics.get("fc_time", 0),
                                        env, dev_s=dev)
+        if drop_bt is not None:
+            sched = with_bt_drop(sched, drop_bt, env, drop_backstop)
         res = validate_schedule(sched, env)
         if not res["ok"]:
             print("The roast's schedule does not pass the validator:")
@@ -601,10 +628,15 @@ def cmd_profile(args):
         return
 
     if getattr(args, "design", False):
-        _design_version(history, title, slug, dev=getattr(args, "dev", None))
+        _design_version(history, title, slug, dev=getattr(args, "dev", None),
+                        drop_bt=drop_bt, drop_backstop=drop_backstop)
         return
     if getattr(args, "revise", False):
-        _revise_version(history, title, slug, getattr(args, "version", None))
+        _revise_version(history, title, slug, getattr(args, "version", None),
+                        drop_bt=drop_bt, drop_backstop=drop_backstop)
+        return
+    if drop_bt is not None:
+        _drop_bt_version(history, title, slug, getattr(args, "version", None), drop_bt, drop_backstop)
         return
 
     version = getattr(args, "version", None)
@@ -622,6 +654,74 @@ def cmd_profile(args):
     ref = get_reference(slug)
     if ref:
         print(f"Reference: v{ref['version']} ({ref['roast_id']})")
+
+
+def _parse_clock(text):
+    """"15:30" or "930" -> seconds; None stays None. Raises ValueError."""
+    if text is None or str(text).strip() == "":
+        return None
+    text = str(text).strip()
+    try:
+        if ":" in text:
+            minutes, seconds = text.split(":", 1)
+            total = int(minutes) * 60 + int(seconds)
+        else:
+            total = int(text)
+    except ValueError:
+        raise ValueError(f"expected M:SS or whole seconds from CHARGE, got {text!r}")
+    if total <= 0:
+        raise ValueError(f"expected a time after CHARGE, got {text!r}")
+    return total
+
+
+def _drop_bt_version(history, title, slug, version, drop_bt, drop_backstop=None):
+    """`profile <bean> --drop-bt F` on its own: the next version is an
+    existing one with only the drop changed to a bean-temperature trigger.
+    No LLM. A heater-move bracket on the source version is not carried over
+    (its batches were that version's experiment); the new version has the
+    one schedule."""
+    prof = load_profile(slug, version)
+    if not prof:
+        print(f"No profile for {title} to change the drop on. Build one first "
+              f"(profile \"{title}\" --from-roast <id> --drop-bt {drop_bt:g}).")
+        return
+    env = envelope_for(history, title)
+    if not env.get("median_curve"):
+        env = prof.get("envelope_snapshot") or env
+    sched = with_bt_drop(prof["schedule"], drop_bt, env, drop_backstop)
+    res = validate_schedule(sched, env)
+    for w in res["warnings"]:
+        print(f"  ! {w}")
+    if not res["ok"]:
+        print("Not saved:")
+        for e in res["errors"]:
+            print(f"  !! {e}")
+        return
+    was = drop_text(prof["schedule"])
+    now = drop_text(res["schedule"])
+    drop = res["schedule"]["drop"]
+    # The source version's cup hypothesis and watch-for lines were written
+    # for its own experiment (and its FCs-timed drop); they are not carried.
+    watch = [f"BT should reach {float(drop['bt']):g}F about {fmt_mmss(drop.get('seconds'))} after first crack."]
+    if drop.get("backstop_s"):
+        watch.append(f"If the drop comes at {fmt_mmss(drop['backstop_s'])} on the clock instead, the roast ran "
+                     "slow and ended short of the temperature: note the weather, and treat that batch as under-developed.")
+    watch.append("Weigh each batch out; weight loss is the second check on where the roast ended.")
+    new = new_profile(slug, title, res["schedule"],
+                      based_on={"kind": "drop_bt", "version": prof["version"]},
+                      predicted=res["schedule"].get("predicted"),
+                      changes=[{"what": "drop", "from": was, "to": now,
+                                "why": "The drop no longer depends on the first-crack mark."}],
+                      validator={"errors": [], "warnings": res["warnings"], "clamped": res["clamped"]},
+                      envelope_snapshot=compact_envelope(env),
+                      watch_for=watch)
+    new["rationale"] = (f"The same heat schedule as v{prof['version']}, with the drop on bean "
+                        f"temperature: {now}.")
+    new["roast_level_target"] = prof.get("roast_level_target", "")
+    path = save_profile(new)
+    print(f"Saved {path}")
+    print(display_profile(new, env))
+    print(f"Next:  export-alarms \"{title}\"  (add --manual-drop to press DROP yourself when BT reads {float(drop_bt):g}F)")
 
 
 def _dossier_for(title, slug, research=False, alias=None, fetch=True):
@@ -709,7 +809,7 @@ def _save_design(title, slug, result, env, based_on, status, fallback_note=None)
     return prof
 
 
-def _design_version(history, title, slug, dev=None):
+def _design_version(history, title, slug, dev=None, drop_bt=None, drop_backstop=None):
     """`profile <bean> --design`: the designer writes the next version."""
     doc, dstatus = _dossier_for(title, slug)
     print(f"Dossier: {dstatus}")
@@ -721,7 +821,9 @@ def _design_version(history, title, slug, dev=None):
         return
     prior = _prior_versions(slug)
     print(f"Designing with {LLM_MODEL}...")
-    result, status = design_profile(doc, env, prior_versions=prior, dev_s=dev)
+    # The drop arguments go along only when --drop-bt was given
+    drop_kw = {} if drop_bt is None else {"drop_bt": drop_bt, "drop_backstop_s": drop_backstop}
+    result, status = design_profile(doc, env, prior_versions=prior, dev_s=dev, **drop_kw)
     if result:
         based_on = {"kind": "design", "borrowed_from": env.get("borrowed_from"),
                     "baseline": "measured staircase"}
@@ -729,6 +831,8 @@ def _design_version(history, title, slug, dev=None):
         return
     print(f"  !! designer unavailable: {status}")
     sched = schedule_from_envelope(env, dev_s=dev or 150)
+    if drop_bt is not None:
+        sched = with_bt_drop(sched, drop_bt, env, drop_backstop)
     res = validate_schedule(sched, env)
     if not res["ok"]:
         print("  The measured staircase does not validate either:")
@@ -741,7 +845,7 @@ def _design_version(history, title, slug, dev=None):
                  status, fallback_note=f"designer unavailable ({status}); this is the measured staircase")
 
 
-def _revise_version(history, title, slug, version=None):
+def _revise_version(history, title, slug, version=None, drop_bt=None, drop_backstop=None):
     """`profile <bean> --revise`: the next version from the cupping verdicts."""
     prof = load_profile(slug, version)
     if not prof:
@@ -758,12 +862,18 @@ def _revise_version(history, title, slug, version=None):
     ref = get_reference(slug)
     reference = load_profile(slug, ref["version"]) if ref else None
     print(f"Revising v{prof['version']} from {len(verdicts)} verdict(s) with {LLM_MODEL}...")
+    drop_kw = {} if drop_bt is None else {"drop_bt": drop_bt, "drop_backstop_s": drop_backstop}
     result, status = revise_profile(prof, doc, env, verdicts, prior_versions=_prior_versions(slug),
-                                    reference=reference)
+                                    reference=reference, **drop_kw)
     if not result:
         print(f"  !! no revision: {status}")
         return
     changes = result.get("changes_from_baseline") or result.get("validator_changes") or []
+    if not changes and drop_bt is not None and drop_text(result["schedule"]) != drop_text(prof["schedule"]):
+        # The designer left the heat alone; the drop change is still a new version
+        changes = [{"what": "drop", "from": drop_text(prof["schedule"]),
+                    "to": drop_text(result["schedule"]), "why": "Set with --drop-bt."}]
+        result["changes_from_baseline"] = changes
     if not changes:
         print(f"The designer advises no change: roast v{prof['version']} again.")
         if result.get("rationale"):
@@ -859,9 +969,11 @@ def cmd_export_alarms(args):
         else:
             mode = "paired"
     manual_drop = bool(getattr(args, "manual_drop", False))
-    if manual_drop and latency:
+    bt_drop = drop_kind(prof["schedule"]) == "bt"
+    if (manual_drop or bt_drop) and latency:
         # The operator's own mark times the drop; the ear's latency only
-        # applies to a DROP row run from the ear's mark.
+        # applies to a DROP row run from the ear's mark. A bean-temperature
+        # drop runs from no mark at all.
         latency = 0.0
     warmup = not getattr(args, "no_warmup", False)
     cool = getattr(args, "cool", None)
@@ -898,7 +1010,16 @@ def cmd_export_alarms(args):
     else:
         print("On the roaster: Config -> Alarms -> Load this file, then ON. The first row takes Hottop control; "
               "never press CONTROL yourself.")
-    if manual_drop:
+    if bt_drop:
+        drop = prof["schedule"]["drop"]
+        clock = f", or at {fmt_mmss(drop['backstop_s'])} on the roast clock if it gets there first" if drop.get("backstop_s") else ""
+        if manual_drop:
+            print(f"DROP is manual for this set: press DROP when BT reads {float(drop['bt']):g}F{clock}. "
+                  "Mark FCs as usual; it no longer times the drop.")
+        else:
+            print(f"The DROP row fires when BT reaches {float(drop['bt']):g}F{clock}. "
+                  "Mark FCs as usual (by hand or the ear); it no longer times the drop.")
+    elif manual_drop:
         print("DROP is manual for this set: you mark FCs and press DROP at FC + dev yourself.")
     else:
         print("The ear marks FCs for this set (run it with --push-artisan); keep your hands off the FCs button.")
@@ -1030,6 +1151,11 @@ def main():
                            help="The designer writes the next version from the cupping verdicts")
     p_profile.add_argument("--from-roast", help="Build a version from this roast's logged moves (no LLM)")
     p_profile.add_argument("--dev", type=int, help="FC->DROP seconds for --from-roast / --design baseline")
+    p_profile.add_argument("--drop-bt", type=float, metavar="F",
+                           help="Drop when the bean temperature reaches F instead of on a timer from FCs "
+                                "(with --from-roast/--design/--revise, or alone: next version = latest with this drop)")
+    p_profile.add_argument("--drop-backstop", metavar="M:SS",
+                           help="Clock backstop for --drop-bt, from CHARGE (default: from the bean's FC history)")
     p_profile.add_argument("--version", type=int, help="Show this version instead of the latest")
     p_profile.add_argument("--set-reference", type=int, metavar="N",
                            help="Mark version N as the bean's reference (with --roast ID)")

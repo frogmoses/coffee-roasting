@@ -30,7 +30,7 @@ from cupping_intake import INTAKE_LEGEND
 from bean_dossier import dossier_block
 from roast_schedule import (
     validate_schedule, schedule_from_envelope, staircase_summary, new_schedule,
-    RULES_TEXT, DEV_CAP_S,
+    with_bt_drop, drop_text, RULES_TEXT, DEV_CAP_S,
 )
 from machine_envelope import compact_envelope
 
@@ -135,7 +135,9 @@ the same machine, "guess" otherwise.
 How the levers work here: the charge state and 20-30% heater moves made 1-2 \
 minutes ahead are the steering; a lone 10% step is a trim; the fan is airflow \
 early (chaff, convection) and a development brake late; development is \
-seconds from first crack, and the drop temperature is an outcome of that. \
+seconds from first crack, and the drop temperature is an outcome of that \
+(unless the operator has fixed the drop at a bean temperature: then the \
+temperature is the endpoint and the seconds are the outcome). \
 Prefer few, deliberate moves to many small ones. A lighter target (City, \
 City+) means a shorter development and no post-FC heat; a Full City target \
 means longer development, still under the cap. Naturals and low-density \
@@ -243,6 +245,13 @@ def _build_design_content(dossier, envelope, baseline, prior_versions=None, verd
         sections += ["", "YOUR PREVIOUS DESIGN WAS REJECTED BY THE VALIDATOR:"]
         sections += [f"- {e}" for e in errors]
         sections += ["It was:", json.dumps(bad_design, default=str), "Return a corrected design."]
+    if (baseline.get("drop") or {}).get("bt") is not None:
+        # The operator fixed the endpoint; say so where the task is stated
+        sections += ["", "THE DROP IS FIXED BY THE OPERATOR: " + drop_text(baseline) + ". "
+                     "Do not try to change it. Give drop_seconds as the development you expect "
+                     "your heat plan to take to reach that temperature, set predicted.drop_bt to "
+                     "it, and do not choose dev_seconds as the contrast lever (the drop is not "
+                     "timed). Shape the roast with the moves before first crack instead."]
     sections += ["", task_text or "Design the roast profile."]
     return "\n".join(sections)
 
@@ -271,6 +280,14 @@ def _to_schedule(design, baseline):
                          drop_s=s.get("drop_seconds") or 150,
                          guards=baseline.get("guards"),
                          predicted=design.get("predicted"))
+    base_drop = baseline.get("drop") or {}
+    if base_drop.get("bt") is not None:
+        # A bean-temperature drop is the operator's, carried through every
+        # design and revision unchanged; the model's drop_seconds is only
+        # its expectation (the validator re-derives the stored figure).
+        sched["drop"]["bt"] = base_drop["bt"]
+        if base_drop.get("backstop_s") is not None:
+            sched["drop"]["backstop_s"] = base_drop["backstop_s"]
     return sched
 
 
@@ -313,16 +330,20 @@ def _run(dossier, envelope, baseline, prefs, prior_versions, verdicts, task_text
 
 
 def design_profile(dossier, envelope, prefs=None, prior_versions=None, baseline=None,
-                   dev_s=None, call=structured_call):
+                   dev_s=None, call=structured_call, drop_bt=None, drop_backstop_s=None):
     """A first design (or a fresh one) for the bean. Returns (result, status).
 
     `baseline` defaults to the envelope's measured staircase with `dev_s`
-    (default: the last cupped-best development, else 150 s).
+    (default: the last cupped-best development, else 150 s). `drop_bt`
+    makes the drop fire at that bean temperature (`drop_backstop_s` its
+    clock backstop from CHARGE) instead of on a timer from FCs.
     """
     prefs = dict(prefs or {})
     prefs.setdefault("dev_cap_s", DEV_CAP_S)
     if baseline is None:
         baseline = schedule_from_envelope(envelope, dev_s=dev_s or _best_dev(envelope) or 150)
+    if drop_bt is not None:
+        baseline = with_bt_drop(baseline, drop_bt, envelope, drop_backstop_s)
     target = (dossier or {}).get("target_level") or "City+"
     task = (f"Design version {1 + len(prior_versions or [])} of this bean's profile, aiming at "
             f"{target}. Use the baseline's proven moves where they serve the bean and change "
@@ -332,12 +353,17 @@ def design_profile(dossier, envelope, prefs=None, prior_versions=None, baseline=
 
 
 def revise_profile(profile, dossier, envelope, verdicts, prefs=None, prior_versions=None,
-                   reference=None, call=structured_call):
+                   reference=None, call=structured_call, drop_bt=None, drop_backstop_s=None):
     """The next version from cupping verdicts. Baseline = the reference
-    schedule when one exists, else the profile being revised."""
+    schedule when one exists, else the profile being revised. `drop_bt`
+    switches the revision to a bean-temperature drop (or moves an existing
+    one); it is applied to the baseline, so it is the operator's change and
+    does not count against the designer's change budget."""
     prefs = dict(prefs or {})
     prefs.setdefault("dev_cap_s", DEV_CAP_S)
     baseline = (reference or profile).get("schedule")
+    if drop_bt is not None:
+        baseline = with_bt_drop(baseline, drop_bt, envelope, drop_backstop_s)
     which = f"the reference (v{reference['version']})" if reference else f"v{profile.get('version')}"
     task = (f"Revise from {which} given how its roasts cupped. Change at most "
             f"{REVISION_MAX_CHANGES} things, each inside the bounds, and only what the cup "

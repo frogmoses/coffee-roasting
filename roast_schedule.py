@@ -33,8 +33,22 @@ it out) so the exporter can write both a BT row and a time row for it.
 Bean temperature falls through the turning point (TP) for the first ~90 s
 after a hot charge, so a BT value occurs twice there: the early fan moves
 are time-triggered, the heater staircase is BT-triggered, and the exporter
-guards every BT row behind a "past the turning point" marker. DROP is always timed
-from FCs; drop temperature is a projection, never a trigger.
+guards every BT row behind a "past the turning point" marker.
+
+DROP has two forms. The original is timed from FCs (`{"after": "FCs",
+"seconds": N}`), with the drop temperature a projection. Since 2026-12-19
+it can instead fire on bean temperature:
+
+    "drop": {"after": "FCs", "seconds": 168, "bt": 375, "backstop_s": 930}
+
+With `bt` set the drop fires when BT reaches it, or at CHARGE +
+`backstop_s` on the clock if the roast stalls short of it, whichever comes
+first; `seconds` is then only the development the validator expects (the
+`expect` twin of a move), never a trigger. The reason: a timer from FCs is
+only as good as the FCs mark (70 s early on #31, 26 s on #33, and the ear
+heard neither), while over 13 rated cups on two beans the preferred ones
+all dropped at 374-376F whatever their development seconds were. The
+operator chooses the drop form (`profile --drop-bt`); the designer does not.
 
 The validator encodes what the roaster has measured about this machine and
 what the operator will drink (no dark roast: development capped at 180 s).
@@ -82,9 +96,21 @@ BT_CEILING_DEFAULT = SAFETY_EJECT_BT - EJECT_MARGIN_F
 # on a false crack below it. (The Hottop panel beeps FC imminent at 356F;
 # the exported alarms add no pop-up of their own.)
 FC_MIN_BT = 350
+# A BT-triggered drop must sit this far above the expected first-crack BT,
+# or it would fire at the crack itself.
+DROP_BT_MIN_ABOVE_FC = 5
+# Every cup rated "roasty" so far was dropped at or above this (#30 379F,
+# #26 387F); a drop BT up here earns a warning, not a refusal.
+DROP_BT_ROASTY = 379
+# Clock backstop for a BT drop: expected drop time plus this much slack,
+# rounded up to a quarter minute. It exists for the stalled roast (#33 sat
+# at 360F with RoR near 0) that would otherwise bake while waiting for a
+# temperature it is barely approaching.
+DROP_BACKSTOP_SLACK_S = 60
+DROP_BACKSTOP_STEP_S = 15
 # Revision bounds: how far one version may move from its baseline.
 REVISION_MAX_CHANGES = 3
-REVISION_BOUNDS = {"bt": 20, "seconds": 30, "value": 20, "dev": 30}
+REVISION_BOUNDS = {"bt": 20, "seconds": 30, "value": 20, "dev": 30, "drop_bt": 5}
 # Predicted FC outside the measured window by more than this is suspect.
 FC_PREDICTION_SLACK_S = 90
 
@@ -250,12 +276,89 @@ def fill_expectations(schedule, envelope):
     return unresolved
 
 
-def project_drop_bt(schedule, envelope=None):
-    """Projected drop BT: FC BT plus the bean's post-FC rise over dev seconds."""
+def drop_kind(schedule):
+    """"bt" when the drop fires on bean temperature, else "time" (FCs + N s)."""
+    return "bt" if (schedule.get("drop") or {}).get("bt") is not None else "time"
+
+
+def _fc_expectation(schedule, envelope=None):
+    """(FC BT, post-FC rise F/min, FC seconds from CHARGE or None) the drop
+    maths rests on: the bean's measured statistics, else the design's own
+    prediction, else this machine's defaults. For the FC time the LATER of
+    the measured mean and the design's prediction is taken, so a backstop
+    derived from it errs late rather than early."""
     stats = (envelope or {}).get("fc_stats") or {}
-    fc_bt = stats.get("fc_bt_mean") or (schedule.get("predicted") or {}).get("fc_bt") or 360
+    pred = schedule.get("predicted") or {}
+    fc_bt = stats.get("fc_bt_mean") or pred.get("fc_bt") or 360
     rise = stats.get("post_fc_rise") or DEFAULT_POST_FC_RISE_F_PER_MIN
-    dev = float(schedule.get("drop", {}).get("seconds", 0))
+    times = [t for t in (stats.get("fc_time_mean"), pred.get("fc_time_s")) if t]
+    return fc_bt, rise, (max(times) if times else None)
+
+
+def expected_dev_s(schedule, envelope=None):
+    """Development seconds the schedule expects. A timed drop says it; for
+    a BT drop it is the time the bean's post-FC rise takes to climb from the
+    expected first-crack BT to the drop BT."""
+    drop = schedule.get("drop") or {}
+    if drop.get("bt") is None:
+        return float(drop.get("seconds") or 0)
+    fc_bt, rise, _ = _fc_expectation(schedule, envelope)
+    return max(0.0, (float(drop["bt"]) - fc_bt) / rise * 60.0) if rise > 0 else 0.0
+
+
+def default_backstop_s(schedule, envelope=None):
+    """Clock backstop for a BT drop, seconds from CHARGE: expected FC time +
+    expected development + DROP_BACKSTOP_SLACK_S, rounded up to a quarter
+    minute. None when there is no first-crack time to build it from."""
+    _, _, fc_s = _fc_expectation(schedule, envelope)
+    if not fc_s:
+        return None
+    raw = fc_s + expected_dev_s(schedule, envelope) + DROP_BACKSTOP_SLACK_S
+    step = DROP_BACKSTOP_STEP_S
+    return int(-(-raw // step) * step)
+
+
+def with_bt_drop(schedule, bt, envelope=None, backstop_s=None):
+    """A copy of the schedule whose drop fires at bean temperature `bt`.
+
+    `backstop_s` (seconds from CHARGE) defaults to `default_backstop_s`;
+    `seconds` becomes the expected development. The copy still has to pass
+    `validate_schedule`, which bounds the temperature and the backstop."""
+    sched = copy.deepcopy(schedule)
+    drop = {"after": "FCs", "seconds": 0, "bt": int(round(float(bt)))}
+    sched["drop"] = drop
+    drop["seconds"] = int(round(expected_dev_s(sched, envelope)))
+    backstop = backstop_s if backstop_s is not None else default_backstop_s(sched, envelope)
+    if backstop is not None:
+        drop["backstop_s"] = int(round(float(backstop)))
+    pred = sched.setdefault("predicted", {})
+    if pred:
+        pred["drop_bt"] = drop["bt"]
+    return sched
+
+
+def drop_text(schedule):
+    """The drop in words: "DROP at FC + 2:30", or "DROP at BT 375F (about
+    FC + 2:48) or CHARGE + 15:30, whichever first"."""
+    drop = schedule.get("drop") or {}
+    if drop.get("bt") is None:
+        return f"DROP at FC + {fmt_mmss(drop.get('seconds', 0))}"
+    text = f"DROP at BT {float(drop['bt']):g}F"
+    if drop.get("seconds"):
+        text += f" (about FC + {fmt_mmss(drop['seconds'])})"
+    if drop.get("backstop_s"):
+        text += f" or CHARGE + {fmt_mmss(drop['backstop_s'])}, whichever first"
+    return text
+
+
+def project_drop_bt(schedule, envelope=None):
+    """Projected drop BT: FC BT plus the bean's post-FC rise over dev
+    seconds; for a BT-triggered drop, the trigger itself."""
+    drop = schedule.get("drop") or {}
+    if drop.get("bt") is not None:
+        return float(drop["bt"])
+    fc_bt, rise, _ = _fc_expectation(schedule, envelope)
+    dev = float(drop.get("seconds", 0))
     return fc_bt + rise * dev / 60.0
 
 
@@ -387,7 +490,11 @@ Schedule rules (the validator refuses anything outside them):
 - at most {MAX_PRE_FC_MOVES} moves before first crack; post-FC moves are
   timed from FCs;
 - DROP is timed from FCs, {DEV_MIN_S}-{DEV_CAP_S} s; the projected drop BT
-  (FC BT + post-FC rise x dev minutes) stays under {BT_CEILING_DEFAULT}F;
+  (FC BT + post-FC rise x dev minutes) stays under {BT_CEILING_DEFAULT}F.
+  When the baseline's drop carries a "bt", the operator has fixed the drop
+  at that bean temperature (with a clock backstop): it is not yours to
+  change, drop_seconds is then only the development you expect, and
+  development seconds are not available as a contrast lever;
 - a revision changes at most {REVISION_MAX_CHANGES} things from its
   baseline, each within +/-{REVISION_BOUNDS["bt"]}F on a cut BT,
   +/-{REVISION_BOUNDS["seconds"]} s on a clock trigger,
@@ -455,9 +562,21 @@ def diff_schedules(new, base):
               for m in base.get("post_fc", [])]
     if n_post != b_post:
         changes.append({"what": "post-FC moves", "kind": "post_fc", "from": b_post, "to": n_post})
-    nd, bd = new.get("drop", {}).get("seconds"), base.get("drop", {}).get("seconds")
-    if nd != bd:
-        changes.append({"what": "dev seconds", "kind": "dev", "from": bd, "to": nd})
+    nk, bk = drop_kind(new), drop_kind(base)
+    if nk != bk:
+        # FCs timer <-> bean temperature: one change, unbounded (it is the
+        # operator's choice of drop form, not a tweak)
+        changes.append({"what": "drop trigger", "kind": "drop_trigger",
+                        "from": drop_text(base), "to": drop_text(new)})
+    elif nk == "bt":
+        # `seconds` is derived for a BT drop, so only the temperature counts
+        nb, bb = new["drop"].get("bt"), base["drop"].get("bt")
+        if nb != bb:
+            changes.append({"what": "drop BT", "kind": "drop_bt", "from": bb, "to": nb})
+    else:
+        nd, bd = new.get("drop", {}).get("seconds"), base.get("drop", {}).get("seconds")
+        if nd != bd:
+            changes.append({"what": "dev seconds", "kind": "dev", "from": bd, "to": nd})
     return changes
 
 
@@ -499,8 +618,9 @@ def validate_schedule(schedule, envelope=None, prefs=None, baseline=None,
         guards["bt_ceiling"] = ceiling_max
     sched["guards"] = guards
     drop = sched.setdefault("drop", {"after": "FCs", "seconds": 150})
-    if drop.get("after") != "FCs":
-        errors.append("drop must be timed from FCs (drop temperature is an outcome)")
+    if drop.get("after", "FCs") != "FCs":
+        errors.append("drop must be timed from FCs, or triggered by bean temperature (drop.bt)")
+    drop.setdefault("after", "FCs")
 
     # -- charge state
     for key, default in (("heater", 100), ("fan", 0)):
@@ -617,13 +737,55 @@ def validate_schedule(schedule, envelope=None, prefs=None, baseline=None,
             errors.append(f"{name}: fan {mv['value']}% after FC (max {MAX_FAN})")
 
     # -- development and drop projection
-    dev = float(drop.get("seconds", 0))
     dev_cap = prefs.get("dev_cap_s", DEV_CAP_S)
-    if dev < DEV_MIN_S or dev > dev_cap:
-        errors.append(f"dev {dev:.0f}s outside {DEV_MIN_S}-{dev_cap}s")
-    projected = project_drop_bt(sched, env)
-    if projected >= guards["bt_ceiling"]:
-        errors.append(f"projected drop {projected:.0f}F reaches the {guards['bt_ceiling']}F ceiling")
+    if drop.get("bt") is not None:
+        # Drop on bean temperature. The temperature is the endpoint; the
+        # development seconds are derived (an expectation), so a figure
+        # outside the timed-drop window is a warning, not a refusal.
+        try:
+            drop_bt = float(drop["bt"])
+        except (TypeError, ValueError):
+            drop_bt = None
+            errors.append(f"drop BT {drop['bt']!r} is not a temperature")
+        if drop_bt is not None:
+            fc_bt, _, fc_s = _fc_expectation(sched, env)
+            if drop_bt >= guards["bt_ceiling"]:
+                errors.append(f"drop BT {drop_bt:g}F reaches the {guards['bt_ceiling']}F ceiling")
+            elif drop_bt < fc_bt + DROP_BT_MIN_ABOVE_FC:
+                errors.append(f"drop BT {drop_bt:g}F is not at least {DROP_BT_MIN_ABOVE_FC}F above "
+                              f"first crack (expected {fc_bt:.0f}F)")
+            elif drop_bt >= DROP_BT_ROASTY:
+                warnings.append(f"drop BT {drop_bt:g}F: every cup rated roasty so far was dropped "
+                                f"at {DROP_BT_ROASTY}F or above")
+            dev = expected_dev_s(sched, env)
+            drop["seconds"] = int(round(dev))
+            if dev and (dev < DEV_MIN_S or dev > dev_cap):
+                warnings.append(f"a drop at {drop_bt:g}F is expected about {fmt_mmss(dev)} after first "
+                                f"crack, outside the usual {fmt_mmss(DEV_MIN_S)}-{fmt_mmss(dev_cap)}")
+            if drop.get("backstop_s") is None:
+                backstop = default_backstop_s(sched, env)
+                if backstop is None:
+                    warnings.append("no first-crack time to set a clock backstop from: the drop "
+                                    "waits for the temperature however long a stalled roast takes")
+                else:
+                    drop["backstop_s"] = backstop
+            if drop.get("backstop_s") is not None:
+                backstop = float(drop["backstop_s"])
+                if fc_s and backstop < fc_s + DEV_MIN_S:
+                    errors.append(f"drop backstop {fmt_mmss(backstop)} is earlier than a minute after "
+                                  f"the expected first crack ({fmt_mmss(fc_s)})")
+                elif fc_s and backstop < fc_s + dev + 30:
+                    warnings.append(f"drop backstop {fmt_mmss(backstop)} leaves under 30 s after the "
+                                    f"expected drop ({fmt_mmss(fc_s + dev)}); a slow day will drop on the "
+                                    "clock, short of the temperature")
+    else:
+        drop.pop("backstop_s", None)
+        dev = float(drop.get("seconds", 0))
+        if dev < DEV_MIN_S or dev > dev_cap:
+            errors.append(f"dev {dev:.0f}s outside {DEV_MIN_S}-{dev_cap}s")
+        projected = project_drop_bt(sched, env)
+        if projected >= guards["bt_ceiling"]:
+            errors.append(f"projected drop {projected:.0f}F reaches the {guards['bt_ceiling']}F ceiling")
     if post_fc:
         warnings.append("moves after first crack change the temperature rise the drop prediction is based on")
 
@@ -714,7 +876,8 @@ def compare_execution(schedule, timeline, metrics, envelope=None):
              for m in logged if not m["used"]]
 
     pred = schedule.get("predicted") or {}
-    dev_designed = schedule.get("drop", {}).get("seconds")
+    drop = schedule.get("drop") or {}
+    dev_designed = drop.get("seconds")
     dev_actual = metrics.get("dev_phase_time") or None
     result = {
         "moves": rows,
@@ -727,6 +890,23 @@ def compare_execution(schedule, timeline, metrics, envelope=None):
                "predicted_bt": pred.get("fc_bt"), "actual_bt": metrics.get("fc_bt") or None},
         "drop": {"predicted_bt": pred.get("drop_bt"), "actual_bt": metrics.get("drop_bt") or None},
     }
+    if drop.get("bt") is not None:
+        # A BT-triggered drop is judged on the temperature it landed at;
+        # the development seconds were an expectation, not a design.
+        actual_bt = metrics.get("drop_bt") or None
+        drop_time = metrics.get("drop_time") or None
+        backstop = drop.get("backstop_s")
+        designed_bt = float(drop["bt"])
+        result["dev"]["expected_only"] = True
+        result["drop"].update({
+            "trigger": "bt", "designed_bt": designed_bt, "backstop_s": backstop,
+            "predicted_bt": designed_bt, "actual_s": drop_time,
+            "delta_f": None if actual_bt is None else round(actual_bt - designed_bt, 1),
+            # Dropped on the clock: at or past the backstop and still short
+            # of the temperature (a slow or stalled roast)
+            "at_backstop": bool(backstop and drop_time and actual_bt is not None
+                                and drop_time >= backstop - 5 and actual_bt < designed_bt - 2),
+        })
     result["summary"] = _execution_summary(result)
     return result
 
@@ -742,7 +922,14 @@ def _execution_summary(res):
     if res["extra"]:
         bits.append(f"{len(res['extra'])} unplanned move(s)")
     d = res["dev"]
-    if d["delta_s"] is not None:
+    dr = res.get("drop") or {}
+    if dr.get("trigger") == "bt":
+        if dr.get("actual_bt") is not None:
+            bits.append(f"drop {dr['actual_bt']:.0f}F vs {dr['designed_bt']:.0f}F designed"
+                        + (" (on the clock backstop)" if dr.get("at_backstop") else ""))
+        if d["delta_s"] is not None:
+            bits.append(f"dev {d['actual_s']:.0f}s ({d['designed_s']}s expected)")
+    elif d["delta_s"] is not None:
         bits.append(f"dev {d['actual_s']:.0f}s vs {d['designed_s']}s designed")
     f = res["fc"]
     if f["predicted_s"] and f["actual_s"]:
@@ -781,7 +968,18 @@ def schedule_rows(schedule, envelope=None):
                      "action": mv["action"], "value": mv["value"], "kind": "time",
                      "text": f"{mv['action'].capitalize()} -> {mv['value']}% at FC + {fmt_mmss(after)}",
                      "why": mv.get("why", "")})
-    dev = schedule.get("drop", {}).get("seconds", 0)
+    drop = schedule.get("drop") or {}
+    dev = drop.get("seconds", 0)
+    if drop.get("bt") is not None:
+        rows.append({"phase": "drop", "when": f"FC+{fmt_mmss(dev)}",
+                     "seconds": None if not fc_s else fc_s + dev,
+                     "bt": float(drop["bt"]), "action": "drop", "value": None, "kind": "bt",
+                     # short form: the When column already gives FC + dev
+                     "text": f"DROP at BT {float(drop['bt']):g}F" + (
+                         f" or CHARGE + {fmt_mmss(drop['backstop_s'])}" if drop.get("backstop_s") else ""),
+                     "why": "The drop is the bean temperature, not a timer from the first-crack mark; "
+                            "the clock time only catches a roast that stalls short of it."})
+        return rows
     rows.append({"phase": "drop", "when": f"FC+{fmt_mmss(dev)}",
                  "seconds": None if not fc_s else fc_s + dev,
                  "bt": (schedule.get("predicted") or {}).get("drop_bt"),
@@ -800,7 +998,12 @@ def staircase_summary(schedule):
         parts.append(f"{mv['action'][0].upper()}{mv['value']}{at}")
     for mv in schedule.get("post_fc", []):
         parts.append(f"{mv['action'][0].upper()}{mv['value']}@FC+{mv['trigger']['seconds']}s")
-    parts.append(f"DROP@FC+{schedule.get('drop', {}).get('seconds', 0)}s")
+    drop = schedule.get("drop") or {}
+    if drop.get("bt") is not None:
+        parts.append(f"DROP@{float(drop['bt']):g}F" + (
+            f"|CHARGE+{fmt_mmss(drop['backstop_s'])}" if drop.get("backstop_s") else ""))
+    else:
+        parts.append(f"DROP@FC+{drop.get('seconds', 0)}s")
     return " ".join(parts)
 
 

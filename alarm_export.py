@@ -36,6 +36,13 @@ Two things the encoding forces:
   twin at CHARGE + 45 s: a CHARGE marked after BT has already rebounded
   past the lowest trigger would otherwise never arm the staircase, and
   the heater would sit at 100% until the 398F ceiling.
+- A drop on bean temperature (`drop.bt`) is ONE row, `From CHARGE, BT >
+  drop BT or CHARGE + backstop`, because a row fires on either condition:
+  the temperature is the drop, the clock catches a roast that stalls short
+  of it. It is If-Alarm guarded by the "first crack possible" marker (BT >
+  350F), so a probe spike early in the roast cannot open the door; from
+  350F up a spike can only make the drop a few seconds early. No FCs mark
+  is involved, so the ear's latency does not enter it.
 
 The rows go out two ways: `.alrm` (JSON with plural keys, loaded via Config
 -> Alarms -> Load, replaces the whole table) and the `[Alarms]` section of
@@ -157,7 +164,9 @@ def schedule_to_alarms(schedule, envelope=None, mode="paired", ear_latency_s=0.0
     row each); "bt" = BT only; "time" = time only (time moves are always
     time rows). `ear_latency_s` is subtracted from the FCs -> DROP offset
     when the ear will be pushing the mark. `manual_drop` leaves the DROP
-    timer out (the operator drops by hand; the BT ceiling row stays).
+    row out (the operator drops by hand; the BT ceiling row stays). A
+    schedule whose drop carries `bt` gets a bean-temperature DROP row with
+    its clock backstop instead of the FCs timer, in every mode.
 
     Returns {"rows", "warnings", "errors"}; rows carry 0-based guard indexes.
     """
@@ -236,8 +245,24 @@ def schedule_to_alarms(schedule, envelope=None, mode="paired", ear_latency_s=0.0
         add(_row(**{"from": FROM_FCS}, offset=after, guard=fc_guard, action=action,
                  string=str(mv["value"]),
                  label=f"{mv['action']} {mv['value']}% at FCs + {fmt_mmss(after)}"))
-    dev = int(schedule.get("drop", {}).get("seconds", 0))
-    if not manual_drop and dev:
+    drop = schedule.get("drop") or {}
+    dev = int(drop.get("seconds", 0) or 0)
+    if drop.get("bt") is not None:
+        if not manual_drop:
+            drop_bt = float(drop["bt"])
+            backstop = int(drop.get("backstop_s") or 0)
+            if drop_bt <= guards["fc_min_bt"]:
+                errors.append(f"drop BT {drop_bt:g}F is not above the first-crack marker "
+                              f"({guards['fc_min_bt']}F)")
+            if not backstop:
+                warnings.append("the BT drop has no clock backstop: a stalled roast waits for "
+                                f"{drop_bt:g}F however long it takes")
+            add(_row(source=SRC_BT, cond=COND_GT, temperature=drop_bt, offset=backstop,
+                     guard=fc_guard, action=ACT_DROP, beep=1,
+                     string=f"DROP at BT {drop_bt:g}F",
+                     label=f"DROP at BT {drop_bt:g}F" + (
+                         f" or CHARGE + {fmt_mmss(backstop)}" if backstop else "")))
+    elif not manual_drop and dev:
         offset = max(1, dev - int(round(ear_latency_s)))
         add(_row(**{"from": FROM_FCS}, offset=offset, guard=fc_guard, action=ACT_DROP, beep=1,
                  string=f"DROP at FCs + {fmt_mmss(dev)}",

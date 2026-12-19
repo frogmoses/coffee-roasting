@@ -250,14 +250,28 @@ def _execution_block(execution, profile_ref=None):
     for x in execution.get("extra", []):
         lines.append(f"- unplanned {x['action']} {x['value']}% at {_fmt_time(x['at_s'])}")
     d = execution.get("dev", {})
-    if d.get("designed_s") is not None:
+    dr = execution.get("drop", {})
+    if dr.get("trigger") == "bt":
+        # The drop fired on bean temperature, so the temperature is what
+        # was designed and the development seconds are an outcome
+        how = "on the clock backstop, short of the temperature" if dr.get("at_backstop") else "on temperature"
+        lines.append(f"- drop: designed at BT {dr['designed_bt']:.0f}F"
+                     + (f" (clock backstop CHARGE + {_fmt_time(dr['backstop_s'])})" if dr.get("backstop_s") else "")
+                     + f", actual {dr.get('actual_bt')}F"
+                     + (f" at {_fmt_time(dr['actual_s'])}" if dr.get("actual_s") else "")
+                     + f" ({how})")
+        lines.append(f"- development: {d.get('actual_s') or '?'}s (about {d.get('designed_s')}s expected; "
+                     "an outcome here, not a setting)")
+        lines.append("- NOTE: this profile drops on bean temperature, not on a timer from the FCs mark. "
+                     "Advise endpoint changes as a drop BT (a few degrees), and pace changes as heater "
+                     "moves; do not advise a development time in seconds.")
+    elif d.get("designed_s") is not None:
         lines.append(f"- development: designed {d['designed_s']}s, actual {d.get('actual_s') or '?'}s")
     f = execution.get("fc", {})
     if f.get("predicted_s"):
         lines.append(f"- first crack: predicted {_fmt_time(f['predicted_s'])} @ {f.get('predicted_bt')}F, "
                      f"actual {_fmt_time(f.get('actual_s') or 0)} @ {f.get('actual_bt')}F")
-    dr = execution.get("drop", {})
-    if dr.get("predicted_bt"):
+    if dr.get("predicted_bt") and dr.get("trigger") != "bt":
         lines.append(f"- drop: predicted {dr['predicted_bt']}F, actual {dr.get('actual_bt')}F")
     return "\n".join(lines)
 

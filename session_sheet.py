@@ -17,7 +17,7 @@ back.
 import html
 from datetime import datetime
 
-from roast_schedule import schedule_rows, fmt_mmss, project_drop_bt
+from roast_schedule import schedule_rows, fmt_mmss, project_drop_bt, drop_kind
 from roast_profile import sheet_path, profile_dir, schedule_variants
 from alarm_export import describe_rows
 from roast_metrics import SAFETY_EJECT_BT
@@ -241,9 +241,10 @@ def _fan_batches(profile, envelope, values):
             move = f"at your FCs mark, move the fan slider to {v}%"
             note = (f"Fan {v}% from first crack: more airflow through development, a slightly slower rise, "
                     "chaff and smoke cleared. Expect the finish cleaner or flatter; the cup decides.")
-        cards.append({"order": i, "dev_s": dev, "label": label, "note": note, "fan_after_fc": v,
-                      "manual_move": move, "drop_bt": round(drop_bt),
-                      "margin": round(SAFETY_EJECT_BT - drop_bt)})
+        cards.append(_with_drop(
+            {"order": i, "dev_s": dev, "label": label, "note": note, "fan_after_fc": v,
+             "manual_move": move, "drop_bt": round(drop_bt),
+             "margin": round(SAFETY_EJECT_BT - drop_bt)}, sched))
     return cards
 
 
@@ -257,11 +258,31 @@ def _variant_batches(profile, envelope, variants, batch_rows=None):
         dev = int(sched.get("drop", {}).get("seconds", 150))
         drop_bt = project_drop_bt(sched, envelope)
         alarm_file = (batch_rows or {}).get(v.get("batch"), (None, None))[0]
-        cards.append({"order": v.get("batch"), "dev_s": dev, "label": v.get("label", ""),
-                      "change": v.get("change", ""), "note": v.get("note", ""),
-                      "alarm_file": alarm_file, "drop_bt": round(drop_bt),
-                      "margin": round(SAFETY_EJECT_BT - drop_bt)})
+        cards.append(_with_drop(
+            {"order": v.get("batch"), "dev_s": dev, "label": v.get("label", ""),
+             "change": v.get("change", ""), "note": v.get("note", ""),
+             "alarm_file": alarm_file, "drop_bt": round(drop_bt),
+             "margin": round(SAFETY_EJECT_BT - drop_bt)}, sched))
     return cards
+
+
+def _with_drop(card, sched):
+    """Mark a card whose batch drops on bean temperature: `drop_at_bt` is
+    the trigger and `backstop_s` its clock backstop from CHARGE."""
+    drop = sched.get("drop") or {}
+    if drop.get("bt") is not None:
+        card["drop_at_bt"] = float(drop["bt"])
+        card["backstop_s"] = drop.get("backstop_s")
+    return card
+
+
+def _drop_line(card):
+    """The card's drop in words, for either kind of drop."""
+    if card.get("drop_at_bt") is not None:
+        clock = f" or {fmt_mmss(card['backstop_s'])} on the clock" if card.get("backstop_s") else ""
+        return (f"Drop at {card['drop_at_bt']:g}F{clock}",
+                f"about FC + {fmt_mmss(card['dev_s'])}")
+    return (f"FC + {fmt_mmss(card['dev_s'])}", f"{card['dev_s']} s, drop ~{card['drop_bt']}F")
 
 
 def batches_from_profile(profile, envelope, batch_rows=None):
@@ -281,7 +302,9 @@ def batches_from_profile(profile, envelope, batch_rows=None):
     values = [v for v in (lever.get("values") or []) if v is not None]
     if key == "fan_after_fc" and values:
         return _fan_batches(profile, envelope, values)
-    if key != "dev_seconds" or not values:
+    if key != "dev_seconds" or not values or drop_kind(sched) == "bt":
+        # No bracket on development: another lever, no values, or a drop on
+        # bean temperature (the seconds are then an outcome, not a setting)
         values = [dev]
     values = sorted(set(int(round(v)) for v in values))
     if dev not in values:
@@ -290,7 +313,7 @@ def batches_from_profile(profile, envelope, batch_rows=None):
     ordered = [dev] + [v for v in values if v < dev][::-1] + [v for v in values if v > dev]
     cards = []
     for i, v in enumerate(ordered, 1):
-        trial = dict(sched, drop={"after": "FCs", "seconds": v})
+        trial = dict(sched, drop=dict(sched.get("drop") or {}, after="FCs", seconds=v))
         drop_bt = project_drop_bt(trial, envelope)
         if v == dev:
             label, note = "planned", "The planned development. Roasted first, while the drum is coldest."
@@ -298,8 +321,10 @@ def batches_from_profile(profile, envelope, batch_rows=None):
             label, note = "shorter", "Expect brighter, possibly sour or grassy: what under-developed tastes like on this bean."
         else:
             label, note = "longer", "Expect roastier, heavier, less bright."
-        cards.append({"order": i, "dev_s": v, "label": label, "note": note,
-                      "drop_bt": round(drop_bt), "margin": round(SAFETY_EJECT_BT - drop_bt)})
+        if drop_kind(sched) == "bt":
+            note = "The planned roast."
+        cards.append(_with_drop({"order": i, "dev_s": v, "label": label, "note": note,
+                                 "drop_bt": round(drop_bt), "margin": round(SAFETY_EJECT_BT - drop_bt)}, sched))
     if key != "dev_seconds" and lever.get("values"):
         cards = [dict(c, lever_note=f"{key}: {lever['values']}") for c in cards]
     return cards
@@ -379,7 +404,14 @@ def render_sheet(profile, dossier, envelope, alarm_rows=None, batches=None, alar
     if stats.get("count"):
         whose = f"{borrowed_from} first crack" if borrowed_from else "First crack so far"
         a(f"<span>{_e(whose)} <b>{_e(fmt_mmss(stats['fc_time_min']))} to {_e(fmt_mmss(stats['fc_time_max']))}</b> over {stats['count']} roasts</span>")
-    a(f"<span>Development <b>FC + {_e(fmt_mmss(dev))}</b>, drop ~{_e(pred.get('drop_bt', '?'))}F</span>")
+    drop = sched.get("drop") or {}
+    by_bt = drop_kind(sched) == "bt"
+    if by_bt:
+        a(f"<span>Drop at <b>{float(drop['bt']):g}F bean temperature</b>"
+          + (f", or {_e(fmt_mmss(drop['backstop_s']))} on the clock if that comes first" if drop.get("backstop_s") else "")
+          + f" (expect about FC + {_e(fmt_mmss(dev))})</span>")
+    else:
+        a(f"<span>Development <b>FC + {_e(fmt_mmss(dev))}</b>, drop ~{_e(pred.get('drop_bt', '?'))}F</span>")
     a(f"<span>Safety eject <b>{SAFETY_EJECT_BT}F</b></span>")
     if per_batch:
         a(f"<span>Alarm sets <b>one per batch</b>, batch 1 is <b>{_e(alarm_file)}</b></span>")
@@ -458,7 +490,10 @@ def render_sheet(profile, dossier, envelope, alarm_rows=None, batches=None, alar
     # -- batches
     a("<section>")
     if any(c.get("change") for c in batches):
-        a('<div class="section-head"><div class="eyebrow">The batches, in roasting order</div><h2>The same development every batch; only the heater moves change</h2></div>')
+        same = "The same drop temperature every batch" if by_bt else "The same development every batch"
+        a(f'<div class="section-head"><div class="eyebrow">The batches, in roasting order</div><h2>{same}; only the heater moves change</h2></div>')
+    elif by_bt:
+        a('<div class="section-head"><div class="eyebrow">The batches, in roasting order</div><h2>Every batch drops at the same bean temperature</h2></div>')
     else:
         a('<div class="section-head"><div class="eyebrow">The batches, in roasting order</div><h2>The planned development first, then a shorter and a longer one</h2></div>')
     a('<div class="cards">')
@@ -467,13 +502,13 @@ def render_sheet(profile, dossier, envelope, alarm_rows=None, batches=None, alar
             warn = ' warn' if c["margin"] < 10 else ""
             a(f'<div class="card{warn}"><div class="eyebrow">Batch {c["order"]} &middot; {_e(c["label"])}</div>'
               f'<div class="big" style="font-size:1.15rem">{_e(c["change"])}</div>'
-              f'<div>FC + {_e(fmt_mmss(c["dev_s"]))} <small>({c["dev_s"]} s), drop ~{c["drop_bt"]}F</small></div>'
+              f'<div>{_e(_drop_line(c)[0])} <small>({_e(_drop_line(c)[1])})</small></div>'
               + (f'<div>Load <code>{_e(c["alarm_file"])}</code></div>' if c.get("alarm_file") else "")
               + f'<div class="note">{_e(c["note"])}' + (" If BT reaches 400F before the timer, drop." if c["margin"] < 15 else "") + "</div></div>")
             continue
         warn = ' warn' if c["margin"] < 10 else ""
         a(f'<div class="card{warn}"><div class="eyebrow">Batch {c["order"]} &middot; {_e(c["label"])}</div>'
-          f'<div class="big">FC + {_e(fmt_mmss(c["dev_s"]))} <small>{c["dev_s"]} s &middot; drop ~{c["drop_bt"]}F</small></div>'
+          f'<div class="big">{_e(_drop_line(c)[0])} <small>{_e(_drop_line(c)[1]).replace(", ", " &middot; ")}</small></div>'
           + (f'<div class="big" style="font-size:1.1rem">At FCs: fan &rarr; {c["fan_after_fc"]}%</div>' if c.get("manual_move") else "")
           + f'<div class="note">{_e(c["note"])}' + (" If BT reaches 400F before the timer, drop." if c["margin"] < 15 else "") + "</div></div>")
     a("</div>")
@@ -484,9 +519,30 @@ def render_sheet(profile, dossier, envelope, alarm_rows=None, batches=None, alar
 
     # -- first crack
     a("<section>")
-    a('<div class="section-head"><div class="eyebrow">First crack</div><h2>Mark it, then the timer runs</h2></div>')
+    if by_bt:
+        a('<div class="section-head"><div class="eyebrow">First crack and the drop</div><h2>Mark first crack for the record; the bean temperature decides the drop</h2></div>')
+    else:
+        a('<div class="section-head"><div class="eyebrow">First crack</div><h2>Mark it, then the timer runs</h2></div>')
     a('<ol class="steps">')
-    if manual_drop:
+    if by_bt:
+        clock = fmt_mmss(drop["backstop_s"]) if drop.get("backstop_s") else None
+        a("<li><strong>Mark FCs when you hear it</strong>, at the first distinct crack or at 363F BT, whichever comes first. "
+          "The mark is for the record and the analysis afterwards; nothing is timed from it, so a late or early mark no longer moves the drop.</li>")
+        if manual_drop:
+            a(f"<li><strong>Press DROP when BT reads {float(drop['bt']):g}F.</strong> Watch the BT number, not a stopwatch"
+              + (f"; if the roast clock reaches <strong>{_e(clock)}</strong> first, drop then (the roast has stalled and waiting bakes it)" if clock else "")
+              + f". Expect it about {_e(fmt_mmss(dev))} after first crack.</li>")
+            for c in batches:
+                if c.get("manual_move"):
+                    a(f"<li>Batch {c['order']}: <strong>{_e(c['manual_move'])}</strong>.</li>")
+        else:
+            a(f"<li><strong>The DROP alarm fires when BT reaches {float(drop['bt']):g}F</strong>"
+              + (f", or at <strong>{_e(clock)}</strong> on the roast clock if the roast stalls short of it" if clock else "")
+              + f". Expect it about {_e(fmt_mmss(dev))} after first crack; you do nothing. "
+              "It does not need the ear or your FCs mark.</li>")
+        a("<li>Weigh every batch out and enter it in Artisan: weight loss is the second check on where the roast ended.</li>")
+        a("<li>Drop early if BT reaches 400F; the 398F alarm will do it for you.</li>")
+    elif manual_drop:
         a("<li><strong>You mark FCs</strong>, at the first distinct crack or at 363F BT, whichever comes first. The ear's bell is confirmation, "
           "about 18 s behind the first cracks; if it rings before you have marked, mark now. If BT passes 370F with no mark, you have missed it: mark at once.</li>")
         for c in batches:

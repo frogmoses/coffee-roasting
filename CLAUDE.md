@@ -100,7 +100,7 @@ Dispatch table at the bottom of `analyze.py`. Each command maps to a `cmd_*` fun
 | `list` | `cmd_list()` | `get_sorted_analyses()` -> `display_roast_list()` |
 | `bean` | `cmd_bean()` | `lookup_bean()` -> `extract_bean_profile()` -> `display_bean_profile()` |
 | `dossier` | `cmd_dossier()` | `_dossier_for()`: `load_dossier()` or `build_dossier()` (find-coffee + `fetch_product_page`) [+ `research_bean()`] -> `save_dossier()` |
-| `profile` | `cmd_profile()` | `--design`: `_design_version()` -> `envelope_for()` -> `design_profile()` (fallback `schedule_from_envelope()`) -> `save_profile()`; `--revise`: `_revise_version()` -> `revise_profile()`; `--from-roast`: `schedule_from_timeline()` -> `validate_schedule()`; `--set-reference`; else `display_profile()` |
+| `profile` | `cmd_profile()` | `--design`: `_design_version()` -> `envelope_for()` -> `design_profile()` (fallback `schedule_from_envelope()`) -> `save_profile()`; `--revise`: `_revise_version()` -> `revise_profile()`; `--from-roast`: `schedule_from_timeline()` -> `validate_schedule()`; `--set-reference`; `--drop-bt F [--drop-backstop M:SS]` with any of those, or alone: `_drop_bt_version()` -> `with_bt_drop()` -> `validate_schedule()` -> `save_profile()` (no LLM); else `display_profile()` |
 | `export-alarms` | `cmd_export_alarms()` | `schedule_to_alarms()` -> `write_alrm()` -> `mark_exported()` -> `render_sheet()`; `--install-local` -> `rows_to_conf()` into this machine's Artisan.conf |
 | `sheet` | `cmd_sheet()` | `render_sheet()` from the stored export settings |
 
@@ -349,8 +349,19 @@ with perception and experiment design:
 choices}: brew method, rest days, `balance` (-2 sour .. +2 roasty; the
 development axis), `astringency` (0-3), `sweetness` (0-3), `body` (-1..1),
 `preference` vs previous batch (worse/same/better/na), `drink_again`
-(yes/meh/no), free `notes`. `run_intake(ask, say)` prompts on the terminal
-(blank skips, invalid re-asks); `normalize_intake(dict)` validates JSON/script
+(yes/meh/no), free `notes`. `run_intake(ask, say, defaults)` prompts on the
+terminal (blank skips, invalid re-asks). `defaults` is {key: value} the
+caller already knows, shown as `[value]` after the prompt and taken on a
+blank answer; `cmd_cupping` passes `rest_days` =
+`days_since_roast(entry["roast_date"])` (today minus the roast date; None
+for a missing or future date), since the roast log already has the date. It
+stays a question because the cup may have been tasted on an earlier day
+than the intake is typed in. `brew` defaults the same way to
+`DEFAULT_BREW` ("switch", shown by its label as `[Hario Switch]`): he
+brews every cup on the Switch. `--intake-json` without `rest_days` or
+`brew` gets the same values filled in. Enter through every question still
+saves nothing.
+`normalize_intake(dict)` validates JSON/script
 input (accepts values, 1-based menu numbers, or label prefixes);
 `intake_to_text()` renders one paragraph. `cmd_cupping` stores the dict as
 `cupping_intake` in history AND writes the rendered paragraph to
@@ -395,7 +406,8 @@ CHARGE|DRY|FCs, "seconds": N}`; `expect` is the twin in the other unit,
 filled from the envelope's median curve (`fill_expectations`,
 `time_at_bt`/`bt_at_time`). Fan moves are clock-triggered, heater cuts
 BT-triggered (`schedule_from_timeline`, `schedule_from_envelope`). DROP is
-FCs-relative only. `validate_schedule(schedule, envelope, prefs, baseline,
+timed from FCs by default, or fires on bean temperature (see "Drop on bean
+temperature" below). `validate_schedule(schedule, envelope, prefs, baseline,
 max_changes)` -> `{ok, errors, warnings, clamped, schedule}`: 10% grid
 (clamped), heater never rises, step <= 30 (10 = warning), heater gap < 60 s
 warning / < 20 s error, fan <= 60, last heater >= 40, BT triggers >= TP+20F
@@ -407,6 +419,46 @@ by level and fan moves by position. `compare_execution(schedule, timeline,
 metrics)` pairs designed moves with logged ones -> per-move deltas, missed,
 extra, dev/FC/drop predicted vs actual, `summary`. `RULES_TEXT` is the
 rules in words for the designer's prompt.
+
+**Drop on bean temperature** (built 2026-12-19, at the operator's request
+after the Burundi v2 session). `drop: {"after": "FCs", "seconds": 168,
+"bt": 375, "backstop_s": 930}`: with `bt` present the drop fires when BT
+reaches it, or at CHARGE + `backstop_s` if the roast stalls short of it,
+whichever first, and `seconds` is only the development the validator
+expects (re-derived on every validation from the bean's FC BT and post-FC
+rise; never a trigger). Why: a timer from FCs is only as good as the mark
+(70 s early on #31, 26 s on #33, the ear heard neither), while over 13
+rated cups on two beans the preferred ones all dropped at 374-376F whatever
+their development seconds. Helpers in `roast_schedule.py`: `drop_kind()`
+("bt"/"time"), `with_bt_drop(schedule, bt, envelope, backstop_s)`,
+`expected_dev_s()`, `default_backstop_s()` (expected FC + expected dev +
+`DROP_BACKSTOP_SLACK_S` 60 s, rounded up to 15 s; the FC time is the later
+of the measured mean and the design's prediction), `drop_text()`,
+`project_drop_bt()` returns the trigger. Validator: drop BT >= expected FC
+BT + 5F and < the 398F ceiling (errors), >= `DROP_BT_ROASTY` 379F warns
+(every roasty-rated cup was dropped there or above), an expected dev
+outside 60-180 s only warns, the backstop must be at least a minute after
+expected FC (error) and warns under 30 s after the expected drop; a timed
+drop has its `backstop_s` stripped. `diff_schedules`: timer <-> BT is one
+unbounded `drop_trigger` change, a moved temperature is `drop_bt` (+/-5F in
+`REVISION_BOUNDS`), the derived seconds are never a change.
+`compare_execution` adds `drop.trigger/designed_bt/delta_f/backstop_s/
+at_backstop` (dropped on the clock, short of the temperature) and marks
+`dev.expected_only`; the summary reads "drop 376F vs 375F designed; dev
+168s (165s expected)". The recommender's designed-vs-executed block then
+tells the model to advise a drop BT and heater moves, not development
+seconds. **The operator chooses the drop form, not the designer:**
+`design_profile`/`revise_profile(drop_bt=, drop_backstop_s=)` apply it to
+the baseline (so it never counts against the change budget), `_to_schedule`
+carries a baseline's `bt`/`backstop_s` into every design, and the prompt
+says the drop is fixed and `dev_seconds` is not a contrast lever. A
+`dev_seconds` lever on a BT-drop profile gives one card
+(`batches_from_profile`). Known rough edge: the expected dev and the
+default backstop come from `roast_plan.fc_stats` means, which the Burundi's
+stalled #33 and mis-marked #31 drag (3:16 and 16:00, where #28 really took
+2:48 to 376F); pass `--drop-backstop 15:30` for that bean. A `drop_bt`
+contrast lever (372/375/378) does not exist yet; a bracket on the endpoint
+would be built by hand as `schedule_variants`.
 
 **Envelope** (`machine_envelope.py`): `build_envelope(history, title)` re-parses
 the last 6 roasts of the bean: `staircase` (median time/BT per heater/fan
@@ -483,7 +535,9 @@ and BT falls another 16-50F); a "past the turning point" marker (BT < lowest tri
 - 10) that If-Alarm guards the BT rows (BT falls from 300F first); clock
 rows for the fan moves; an "FC possible" marker (BT > 350)
 guarding the post-FC rows and the DROP row (From FC START + dev - ear
-latency; omitted with `manual_drop`);
+latency; omitted with `manual_drop`; for a BT drop it is instead ONE row,
+`From CHARGE, BT > drop BT or CHARGE + backstop`, same guard, no ear
+latency, no FCs mark involved, also omitted with `manual_drop`);
 BT > 398 -> DROP unconditional; COOL END at DROP + 240 s. **No row opens a
 pop-up** (removed 2026-11-26 at the operator's request: a pop-up is a
 dialog to click away right when CHARGE or FCs must be pressed). The
@@ -530,7 +584,11 @@ save / ON (no Keep ON: autosave is off and a manual ON fires the From-ON
 rows). DROP is the panic button, never OFF (recording off = no alarm
 evaluates, heater stays). The descent marker has a clock twin at
 CHARGE+45 s so a late CHARGE mark still arms the staircase; a contrast session exports `bt` mode by default
-so the bracket's batches share the same cuts. The review that produced
+so the bracket's batches share the same cuts. With a BT drop the sheet's
+first-crack section changes: mark FCs for the record only, and either the
+DROP row fires at the temperature or (`--manual-drop`) the operator presses
+DROP when BT reads it, or at the backstop clock time; it also asks for
+weight-out on every batch (the second check on the endpoint). The review that produced
 these is `docs/review-2026-09-18.md`. Build order A-G and gates are in the
 plan file; step B is a dev-machine Artisan Simulator run with
 `export-alarms --install-local`.

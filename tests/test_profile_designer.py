@@ -175,3 +175,37 @@ def test_best_dev_prefers_drink_again_and_balance():
     assert pd._best_dev(_envelope()) == 134
     assert pd._best_dev({"dev_history": []}) is None
     json.dumps(pd._DESIGN_SCHEMA)          # schema is plain JSON
+
+
+# --- Drop on bean temperature ---
+
+def test_design_keeps_the_operators_bt_drop_and_tells_the_model():
+    call = _stub([_design(drop=150)])
+    result, status = pd.design_profile(_dossier(), _envelope(), call=call, drop_bt=378)
+    assert status == "ok"
+    # the model's drop_seconds is only its expectation; the stored figure is derived
+    assert result["schedule"]["drop"] == {"after": "FCs", "seconds": 120, "bt": 378, "backstop_s": 840}
+    prompt = call.calls[0]["content"]
+    assert "THE DROP IS FIXED BY THE OPERATOR: DROP at BT 378F" in prompt
+    assert "do not choose dev_seconds" in prompt
+    # without the flag the prompt and the drop are as before
+    call = _stub([_design(drop=140)])
+    result, _ = pd.design_profile(_dossier(), _envelope(), call=call)
+    assert result["schedule"]["drop"] == {"after": "FCs", "seconds": 140}
+    assert "FIXED BY THE OPERATOR" not in call.calls[0]["content"]
+
+
+def test_revision_carries_a_bt_drop_forward_without_spending_a_change():
+    env = _envelope()
+    base = rs.validate_schedule(rs.with_bt_drop(rs.schedule_from_envelope(env, dev_s=134), 378, env), env)["schedule"]
+    prof = {"version": 3, "schedule": base, "roasts": []}
+    verdicts = [{"batch": 34, "balance": 0, "sweetness": 0, "drink_again": "meh"}]
+    call = _stub([_design(drop=200, changes=[])])
+    result, status = pd.revise_profile(prof, _dossier(), env, verdicts, call=call)
+    assert status == "ok" and result["schedule"]["drop"]["bt"] == 378
+    assert result["validator_changes"] == []                     # same schedule, same drop
+    # --drop-bt on a revision moves the endpoint on the baseline itself
+    call = _stub([_design(drop=200, changes=[])])
+    result, status = pd.revise_profile(prof, _dossier(), env, verdicts, call=call, drop_bt=375)
+    assert status == "ok" and result["schedule"]["drop"]["bt"] == 375
+    assert result["validator_changes"] == []

@@ -168,3 +168,50 @@ def test_quantifier_warning_reads_the_settings_file(tmp_path, capsys):
     assert capsys.readouterr().out == ""
     analyze._warn_if_quantifiers_active(tmp_path / "missing.conf")      # quiet when absent
     assert capsys.readouterr().out == ""
+
+
+# --- Drop on bean temperature ---
+
+def test_profile_drop_bt_makes_the_next_version_and_exports_a_bt_drop_row(tmp_path, monkeypatch, capsys):
+    _setup(tmp_path, monkeypatch)
+    analyze.cmd_profile(_Args(bean="rwanda", from_roast="2", dev=None, version=None,
+                              set_reference=None, roast=None))
+    capsys.readouterr()
+    # alone: v2 is v1 with only the drop changed (no LLM)
+    analyze.cmd_profile(_Args(bean="rwanda", from_roast=None, dev=None, version=None,
+                              set_reference=None, roast=None, drop_bt=376.0, drop_backstop="13:30"))
+    out = capsys.readouterr().out
+    assert "profile-v2.json" in out and "with the drop moved to bean temperature" in out
+    v1 = json.loads((tmp_path / "beans" / "rwanda-test" / "profile-v1.json").read_text())
+    v2 = json.loads((tmp_path / "beans" / "rwanda-test" / "profile-v2.json").read_text())
+    assert v2["schedule"]["moves"] == v1["schedule"]["moves"]
+    assert v2["schedule"]["drop"]["bt"] == 376 and v2["schedule"]["drop"]["backstop_s"] == 810
+    assert v2["based_on"] == {"kind": "drop_bt", "version": 1}
+    assert v2["changes_from_baseline"][0]["from"] == "DROP at FC + 2:30"
+    # the alarm set drops on BT with the clock backstop, and says how to run it
+    analyze.cmd_export_alarms(_Args(bean="rwanda", version=None, mode="paired", manual_drop=False,
+                                    ear_latency="auto", no_warmup=False, cool=None, install_local=False))
+    out = capsys.readouterr().out
+    assert "BT > 376F or +13:30" in out and "The DROP row fires when BT reaches 376F" in out
+    assert "FCs +" not in out                                        # nothing timed from the mark
+    v2 = json.loads((tmp_path / "beans" / "rwanda-test" / "profile-v2.json").read_text())
+    assert v2["exported"]["ear_latency_s"] == 0
+    sheet = (tmp_path / "beans" / "rwanda-test" / "sheet-v2.html").read_text()
+    assert "The DROP alarm fires when BT reaches 376F" in sheet
+    # manual drop words it for the operator
+    analyze.cmd_export_alarms(_Args(bean="rwanda", version=None, mode="paired", manual_drop=True,
+                                    ear_latency="auto", no_warmup=False, cool=None, install_local=False))
+    assert "press DROP when BT reads 376F, or at 13:30" in capsys.readouterr().out
+    # --from-roast takes the flag too; a bad clock or a lone backstop is refused
+    analyze.cmd_profile(_Args(bean="rwanda", from_roast="2", dev=None, version=None,
+                              set_reference=None, roast=None, drop_bt=376.0, drop_backstop=None))
+    v3 = json.loads((tmp_path / "beans" / "rwanda-test" / "profile-v3.json").read_text())
+    assert v3["schedule"]["drop"]["bt"] == 376 and v3["schedule"]["drop"]["backstop_s"] > 600
+    capsys.readouterr()
+    analyze.cmd_profile(_Args(bean="rwanda", from_roast=None, dev=None, version=None,
+                              set_reference=None, roast=None, drop_bt=376.0, drop_backstop="soon"))
+    assert "--drop-backstop: expected M:SS" in capsys.readouterr().out
+    analyze.cmd_profile(_Args(bean="rwanda", from_roast=None, dev=None, version=None,
+                              set_reference=None, roast=None, drop_bt=None, drop_backstop="13:30"))
+    assert "only applies with --drop-bt" in capsys.readouterr().out
+    assert not (tmp_path / "beans" / "rwanda-test" / "profile-v4.json").exists()

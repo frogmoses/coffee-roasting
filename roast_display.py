@@ -649,7 +649,7 @@ def display_profile(profile, envelope=None):
     The schedule table comes from roast_schedule.schedule_rows(); each move
     shows when it is expected, at what BT, the trigger kind, and its reason.
     """
-    from roast_schedule import schedule_rows, fmt_mmss
+    from roast_schedule import schedule_rows, fmt_mmss, drop_kind
     w = 72
     sched = profile.get("schedule", {})
     status = profile.get("status", "draft")
@@ -664,6 +664,8 @@ def display_profile(profile, envelope=None):
                 f" (reference v{based['reference']})" if based.get("reference") else "")
         elif kind == "design":
             src = "designed against the measured staircase"
+        elif kind == "drop_bt":
+            src = f"v{based.get('version')} with the drop moved to bean temperature"
         elif kind == "staircase":
             src = "the measured staircase (designer unavailable)"
         else:
@@ -674,10 +676,15 @@ def display_profile(profile, envelope=None):
     pred = profile.get("predicted") or sched.get("predicted") or {}
     if pred:
         conf = pred.get("confidence", "")
+        drop = sched.get("drop", {})
+        if drop_kind(sched) == "bt":
+            # The drop temperature is set, the development is the estimate
+            tail = f"drop at {float(drop['bt']):g}F, ~{fmt_mmss(drop.get('seconds'))} dev"
+        else:
+            tail = f"drop ~{pred.get('drop_bt', '?')}F after {fmt_mmss(drop.get('seconds'))} dev"
         lines.append(_box_row(
             f" Predicted: FC ~{fmt_mmss(pred.get('fc_time_s'))} @ {pred.get('fc_bt', '?')}F, "
-            f"drop ~{pred.get('drop_bt', '?')}F after {fmt_mmss(sched.get('drop', {}).get('seconds'))} dev"
-            + (f"  ({conf})" if conf else ""), "", w))
+            + tail + (f"  ({conf})" if conf else ""), "", w))
     lines.append(_box_separator(w))
     lines.append(_box_row(" Schedule (expected time from CHARGE, expected BT):", "", w))
     for r in schedule_rows(sched, envelope):
@@ -697,7 +704,7 @@ def display_profile(profile, envelope=None):
     guards = sched.get("guards") or {}
     if guards:
         lines += _wrap_rows(
-            f"Guards: DROP timer only once BT > "
+            f"Guards: DROP {'row' if drop_kind(sched) == 'bt' else 'timer'} only once BT > "
             f"{guards.get('fc_min_bt')}F, DROP if BT > {guards.get('bt_ceiling')}F.", w, prefix=" ", indent="   ")
     hyp = profile.get("flavor_hypothesis")
     if hyp:
@@ -798,17 +805,24 @@ def display_execution(execution):
         lines.append(_box_row(f"  unplanned: {x['action']} {x['value']}% at {fmt_mmss(x['at_s'])}{bt}", "", w))
     lines.append(_box_separator(w))
     d = execution.get("dev", {})
+    by_bt = execution.get("drop", {}).get("trigger") == "bt"
     if d.get("designed_s") is not None:
         actual = f"{d['actual_s']:.0f}s" if d.get("actual_s") else "?"
         delta = f" ({d['delta_s']:+d}s)" if d.get("delta_s") is not None else ""
-        lines.append(_box_row(f"  Development: designed {d['designed_s']}s, actual {actual}{delta}", "", w))
+        # With a bean-temperature drop the seconds were only an estimate
+        word = "expected" if by_bt else "designed"
+        lines.append(_box_row(f"  Development: {word} {d['designed_s']}s, actual {actual}{delta}", "", w))
     f = execution.get("fc", {})
     if f.get("predicted_s"):
         lines.append(_box_row(
             f"  First crack: predicted {fmt_mmss(f['predicted_s'])} @ {f.get('predicted_bt', '?')}F, "
             f"actual {fmt_mmss(f.get('actual_s'))} @ {f.get('actual_bt') or '?'}F", "", w))
     dr = execution.get("drop", {})
-    if dr.get("predicted_bt"):
+    if by_bt:
+        delta = f" ({dr['delta_f']:+.0f}F)" if dr.get("delta_f") is not None else ""
+        lines.append(_box_row(f"  Drop: designed at {dr['designed_bt']:.0f}F, actual {dr.get('actual_bt') or '?'}F{delta}"
+                              + ("  ON THE CLOCK BACKSTOP" if dr.get("at_backstop") else ""), "", w))
+    elif dr.get("predicted_bt"):
         lines.append(_box_row(f"  Drop: predicted {dr['predicted_bt']}F, actual {dr.get('actual_bt') or '?'}F", "", w))
     lines += _wrap_rows(execution.get("summary", ""), w, prefix="  ", indent="    ")
     lines.append(_box_footer(w))

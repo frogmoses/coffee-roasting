@@ -177,3 +177,33 @@ def test_button_numbers_match_the_roaster_settings_file():
         assert buttons[slot]["action"] == "Hottop Command", slot
         assert buttons[slot]["command"] == command, slot
         assert buttons[slot]["visible"], slot
+
+
+# --- Drop on bean temperature ---
+
+def test_bt_drop_is_one_guarded_row_with_its_clock_backstop():
+    env = _envelope()
+    sched = rs.validate_schedule(rs.with_bt_drop(_schedule(), 378, env), env)["schedule"]
+    # the ear's latency has nothing to shorten: no row runs from the FCs mark
+    res = ae.schedule_to_alarms(sched, env, ear_latency_s=18)
+    assert res["errors"] == [] and res["warnings"] == []
+    rows = res["rows"]
+    i_fc, _ = _by_label(rows, "first crack possible")
+    _, drop = _by_label(rows, "DROP at BT 378F or CHARGE + 14:00")
+    assert drop["from"] == ae.FROM_CHARGE and drop["action"] == ae.ACT_DROP
+    assert drop["source"] == ae.SRC_BT and drop["cond"] == ae.COND_GT and drop["temperature"] == 378.0
+    assert drop["offset"] == 840 and drop["guard"] == i_fc and drop["beep"] == 1
+    assert not [r for r in rows if r["from"] == ae.FROM_FCS and r["action"] == ae.ACT_DROP]
+    assert not [r for r in rows if r["action"] == ae.ACT_POPUP]
+    # the 398F ceiling row is still there, unguarded
+    drops = [r for r in rows if r["action"] == ae.ACT_DROP]
+    assert len(drops) == 2 and drops[1]["temperature"] == 398 and drops[1]["guard"] == -1
+    # printed like the dialog
+    assert any("BT > 378F or +14:00" in line and "DROP" in line for line in ae.describe_rows(rows))
+    # manual drop: the operator watches BT, only the ceiling row drops
+    manual = ae.schedule_to_alarms(sched, env, manual_drop=True)["rows"]
+    assert [r["temperature"] for r in manual if r["action"] == ae.ACT_DROP] == [398]
+    # round trip through the .alrm encoding
+    data = ae.rows_to_alrm(rows)
+    i = rows.index(drop)
+    assert (data["alarmtemperatures"][i], data["alarmoffsets"][i], data["alarmactions"][i]) == (378.0, 840, ae.ACT_DROP)

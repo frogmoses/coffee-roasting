@@ -415,7 +415,8 @@ def test_resolve_partial_match_prefers_latest(tmp_path, monkeypatch):
 
 # --- Structured cupping intake ---
 
-from cupping_intake import normalize_intake, intake_to_text, run_intake
+from datetime import date
+from cupping_intake import normalize_intake, intake_to_text, run_intake, days_since_roast
 from roast_plan import build_contrast_plan, parse_dev_times
 
 
@@ -461,6 +462,53 @@ def test_run_intake_reprompts_and_skips_blanks():
     assert any("not one of" in s for s in said)
 
 
+def test_days_since_roast_counts_from_the_roast_date():
+    today = date(2026, 12, 19)
+    assert days_since_roast("2026-12-07", today=today) == 12
+    assert days_since_roast("2026-12-19", today=today) == 0
+    # A full ISO timestamp is cut to its date part
+    assert days_since_roast("2026-12-07T16:08:00", today=today) == 12
+    # No default for a missing, garbled, or future date
+    assert days_since_roast("", today=today) is None
+    assert days_since_roast("not a date", today=today) is None
+    assert days_since_roast("2099-01-01", today=today) is None
+
+
+def test_run_intake_enter_accepts_a_default_and_typing_overrides_it():
+    # Blank on "Days since roast?" takes the computed value
+    answers = iter(["1", "", "3", "", "", "", "", "", ""])
+    said = []
+    intake = run_intake(ask=lambda _: next(answers), say=said.append,
+                        defaults={"rest_days": 12})
+    assert intake == {"brew": "switch", "rest_days": 12, "balance": 0}
+    assert "Days since roast? [12]" in said
+    # A typed number wins (tasted earlier than the intake was entered)
+    answers = iter(["1", "9", "3", "", "", "", "", "", ""])
+    intake = run_intake(ask=lambda _: next(answers), say=lambda _: None,
+                        defaults={"rest_days": 12})
+    assert intake["rest_days"] == 9
+    # Enter all the way through is still "no answers", default or not
+    assert run_intake(ask=lambda _: "", say=lambda _: None,
+                      defaults={"rest_days": 12}) == {}
+    # A menu default is shown by its label; Enter takes it, a number overrides
+    answers = iter(["", "", "3", "", "", "", "", "", ""])
+    said = []
+    intake = run_intake(ask=lambda _: next(answers), say=said.append,
+                        defaults={"brew": "switch", "rest_days": 12})
+    assert intake == {"brew": "switch", "rest_days": 12, "balance": 0}
+    assert "How did you brew it? [Hario Switch]" in said
+    answers = iter(["3", "", "3", "", "", "", "", "", ""])
+    intake = run_intake(ask=lambda _: next(answers), say=lambda _: None,
+                        defaults={"brew": "switch", "rest_days": 12})
+    assert intake["brew"] == "pourover"
+    # A None default (no usable roast date) is the old skip-on-blank
+    answers = iter(["1", "", "3", "", "", "", "", "", ""])
+    said = []
+    intake = run_intake(ask=lambda _: next(answers), say=said.append,
+                        defaults={"rest_days": None})
+    assert "rest_days" not in intake and "Days since roast?" in said
+
+
 def test_cupping_intake_json_stores_structured_and_text(tmp_path, monkeypatch):
     logs = _patched_env(tmp_path, monkeypatch)
     _write_alog(logs, "b1", 1, "Bolivia", "2026-08-24", "16:08")
@@ -483,6 +531,13 @@ def test_cupping_intake_json_stores_structured_and_text(tmp_path, monkeypatch):
     assert history[rid]["cupping_intake"]["balance"] == -1
     assert history[rid]["cupping_intake"]["notes"] == "a bit thin"
     assert "a little sour" in history[rid]["cupping_notes"]
+    # Days since roast came from the roast date, not from the answers
+    rest = history[rid]["cupping_intake"]["rest_days"]
+    assert rest == days_since_roast("2026-08-24")
+    assert f"{rest} days after roast" in history[rid]["cupping_notes"]
+    # ...and the brew method defaulted to the one brewer in use
+    assert history[rid]["cupping_intake"]["brew"] == "switch"
+    assert "Brewed as Hario Switch" in history[rid]["cupping_notes"]
     # The rendered text is what the LLM sees
     assert captured["cupping_notes"] == history[rid]["cupping_notes"]
     assert history[rid]["next_roast"] == ["shorten dev"]
