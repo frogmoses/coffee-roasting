@@ -1,6 +1,9 @@
 # Automated Roast Control from Recommendations
 
-**Status: active (2026-09-14).** The "cupped reference roast" gate was
+**Status: built; kept as a dated record (2026-12-29).** Every stage below exists and roasts have run on exported
+alarm sets since 2026-11-03. Two things changed after this was written: the drop is now on bean temperature
+(`profile --drop-bt`, 2026-12-19) rather than timed from first crack, and roasts run without the ear in the
+garage. CLAUDE.md is the current description. As of 2026-09-14, the "cupped reference roast" gate was
 replaced: the profile designer authors the first schedule from the bean
 dossier and the measured machine envelope, a validator bounds it, and the
 dev-machine Artisan Simulator runs the alarm set before a roast day. The

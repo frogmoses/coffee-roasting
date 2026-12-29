@@ -30,6 +30,16 @@ One `listen` covers a roasting day (it rolls into a new session after each
 roast and ignores the OFF from an Artisan restart); `--record-only` silences
 the alert, `--once` exits after one roast.
 
+**Current practice (operator's decision, 2026-12-19): roasts run without the
+ear.** In the garage a shop vac exhausts the smoke and deafens it (see "Shop
+vac" under "Ear"). Do not plan a roast day, an export or advice around an ear
+verdict or `--push-artisan`; the FCs mark is by hand, graded afterwards by
+the curve check, and the drop is on bean temperature (see "Drop on bean
+temperature"), which needs no mark at all. The session sheet still prints
+the ear steps (left in at the operator's request); the README tells him to
+skip them. A roast day is: load the `.alrm`, ON, START + CHARGE, mark FCs,
+DROP at the sheet's BT or backstop, COOL END, OFF, save, ON.
+
 ## Project Structure
 
 ```
@@ -78,7 +88,7 @@ coffee-roasting/
 │   ├── artisan-sync.sh         # rsync to dev machine
 │   ├── artisan-sync.conf.example  # Config template (copy to .conf, fill in)
 │   └── artisan-sync.service    # systemd user unit
-├── docs/                   # automation-plan.md (active), hottop-handshake-tests.md (+ results); rwanda-contrast-session.html is the retired hand-written sheet
+├── docs/                   # Dated records: automation-plan.md (the plan, now built), review-2026-09-18.md, hottop-handshake-tests.md (+ results); rwanda-contrast-session.html is the retired hand-written sheet
 ├── roast-logs/             # .alog and .png files from Artisan (gitignored)
 ├── roast_history.json      # Persistent analysis results (gitignored)
 └── reference/              # Hottop PDF manuals (gitignored)
@@ -104,7 +114,7 @@ Dispatch table at the bottom of `analyze.py`. Each command maps to a `cmd_*` fun
 | `export-alarms` | `cmd_export_alarms()` | `schedule_to_alarms()` -> `write_alrm()` -> `mark_exported()` -> `render_sheet()`; `--install-local` -> `rows_to_conf()` into this machine's Artisan.conf |
 | `sheet` | `cmd_sheet()` | `render_sheet()` from the stored export settings |
 
-CLI flags: `--force` (scan/full), `--verbose/-v` (recommend/full), `--notes/-n`, `--intake/-i`, `--intake-json` (cupping), `--dev` (plan; comma-separated FC->DROP seconds in roasting order, default `150,90,210`), `--profile` (plan; the designed schedule as the recipe), `--debug` (global; print traceback on errors). Profile/alarm flags are listed in the README command table.
+CLI flags: `--force` (scan/full), `--verbose/-v` (recommend/full), `--notes/-n`, `--intake/-i`, `--intake-json` (cupping), `--dev` (plan; comma-separated FC->DROP seconds in roasting order, default `150,90,210`), `--profile` (plan; the designed schedule as the recipe), `--debug` (global; print traceback on errors). `profile`: `--design`, `--revise`, `--from-roast ID`, `--dev N` (FC->DROP seconds for `--from-roast` / the design baseline), `--drop-bt F`, `--drop-backstop M:SS`, `--version N`, `--set-reference N --roast ID`. `dossier`: `--research`, `--alias TITLE`, `--no-fetch` (skip the supplier page). `export-alarms`: `--version N`, `--mode paired|bt|time` (default: `bt` for a contrast session or a borrowed envelope, else `paired`), `--manual-drop`, `--ear-latency S|auto`, `--no-warmup`, `--cool S` (COOL END seconds after DROP, default 240, 0 = none), `--install-local`. `sheet`: `--version N`. Argparse lives at the bottom of `analyze.py`; the README command table is the user-facing copy.
 
 Scan also links each roast to the profile version exported before it
 (`_profile_for_roast()` -> `roast_profile.match_profile_to_roast()`), passes
@@ -905,6 +915,7 @@ and never scrapes the catalog itself.
 - API: `GET /api/purchased_coffees?name=<search>` — case-insensitive LIKE match
 - Returns: cupping_notes, 12 flavor scores (floral, berry, citrus, honey, sugar, caramel, fruit, cocoa, nut, rustic, spice, body), 10 cupping chart scores (dry_fragrance, wet_aroma, brightness, flavor, body, finish, sweetness, clean_cup, complexity, uniformity), and the spec fields (origin, region, process, drying_method, arrival_date, cultivar, grade, appearance, roast_recommendation, farm_notes, ...)
 - Also available, not yet called from here: `GET /api/similar?name=<bean>&n=5` (in-stock matches for a purchase, even a sold-out one: notes + flavor chart + specs, with reasons) and `GET /api/coffees?name=&in_stock=1` (catalog records with specs). From a terminal: `run_find-coffee -m find_coffee.cli similar "<bean>" --refresh` when a bean runs out
+- find-coffee's catalog refresh (`scrape`, `similar --refresh`) reads Sweet Maria's with the Chrome installed on the dev machine, headless and undisguised, because the site answers plain script requests with HTTP 429 (since late 2026). Nothing in this repo triggers a refresh: `coffee_lookup.py` only reads the stored records through the API. The find-coffee website has a top menu with Search and Purchases; the Purchases page lists what was bought, each lot's stock today, and in-stock matches per bean. Details: find-coffee's own CLAUDE.md
 - `coffee_lookup.py` checks if find-coffee is running, starts it via `FIND_COFFEE_WRAPPER` if not (on the port parsed from `FIND_COFFEE_URL`, default 5000), queries, then kills the process (only if we started it)
 - Fallback search: if no results, retries with first 2 words of the bean name (`coffee_lookup.py`)
 - Env vars (all required for bean lookup to work, no defaults):
