@@ -611,8 +611,12 @@ beside the code like `log-sync/artisan-sync.conf`; template
 Mic: Smart Clippy EM272Z1 (plug-in-power capsule, TRS plug) through a Sound
 Blaster Play! 3 USB card (ALSA card 1 "S3") — in the card's **4-pole headset
 jack**; the mono mic jack reads a dead -63 dBFS floor with this capsule.
-Capture gain is `amixer -c 1 cset numid=4 45,45` (+22.5 dB); at 100% finger
-snaps clipped. `run_ear ear.py level` prints per-second RMS/peak/>3 kHz
+Capture gain is 40/60 (+20 dB) on the card's Mic Capture Volume, set with
+`wpctl set-volume <Sound Blaster source id> 0.69` (2026-12-19). WirePlumber
+owns that control and restores its own saved volume at login, so a bare
+`amixer cset` is undone at the next boot: the September setting of 45 lasted
+one session and every recording from 2026-09-13 to 2026-11-26 ran at 60/60
+and hit full scale. `run_ear ear.py level` prints per-second RMS/peak/>3 kHz
 share/cracks for jack and gain checks. PipeWire's default source is the laptop's
 internal mic, so `EAR_DEVICE=Sound Blaster` selects the card by name. The ear
 is now Artisan's WebSocket server on 8765 (the GoPro/R1 visual sentinels are
@@ -747,8 +751,16 @@ sidecar records `fc_pushed {epoch, sent, latency_s}`. `ear.py push-test`
 waits for Artisan and pushes once (bench: local Artisan in Simulator mode).
 Artisan honours the push only while FCs is unmarked; the exported DROP row
 is `dev - ear_latency`. Not yet watched on the roaster.
-Open detector issue: every 2026-09-13 session clipped (59-94 blocks at
--0 dBFS peak); check gain against the `level` command before the next tune.
+Clipping (every session from 2026-09-13 on) was the capture gain back at
+maximum; fixed 2026-12-19, see "Where it runs". It was under 0.01% of samples
+and not the cause of any miss.
+**Shop vac (garage season).** In the garage the operator runs a shop vac to
+exhaust smoke, switched on around first crack. It is a steady ~512 Hz tone
+plus hiss that lifts the 3-12 kHz floor ~5 dB; cracks sit 13-17 dB over the
+quiet floor, so none clears the 12 dB threshold and the ear heard nothing on
+#31-33 (2026-11-26). `thresh` 10 or 8 declares on drum noise at 9:00 instead,
+so it cannot be tuned around. With the vac running the ear is record-only:
+no alert worth trusting, never `--push-artisan`. Outdoors it is unaffected.
 
 **Tests.** `tests/test_ear_detector.py` (synthetic brown noise + hum with
 injected 3 ms clicks, a 4 kHz beep, a 150 ms burst, a noise ramp; block-size
